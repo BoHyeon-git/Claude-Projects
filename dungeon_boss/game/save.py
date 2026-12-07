@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import time
 
 from .models import BASE_DIR, Dungeon
@@ -59,22 +60,51 @@ def from_dict(d: dict) -> GameState:
     return s
 
 
+WEB = sys.platform == "emscripten"
+WEB_KEY = "dungeon_boss_save"
+
+
+def _web_storage():
+    """브라우저의 localStorage. 쓸 수 없으면 None."""
+    try:
+        import js  # pyodide 에서만 있다
+
+        return js.localStorage
+    except Exception:
+        return None
+
+
 def save(s: GameState, path: str | None = None) -> None:
+    text = json.dumps(to_dict(s), ensure_ascii=False)
+    if WEB and path is None:
+        store = _web_storage()
+        if store is not None:
+            try:
+                store.setItem(WEB_KEY, text)
+            except Exception:
+                pass
+        return
     path = path or DEFAULT_PATH
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(to_dict(s), f, ensure_ascii=False, indent=1)
+        f.write(text)
     os.replace(tmp, path)
 
 
 def load(path: str | None = None) -> tuple[GameState | None, float]:
-    """(상태, 꺼져 있던 초). 저장 파일이 없거나 깨졌으면 (None, 0)."""
-    path = path or DEFAULT_PATH
+    """(상태, 꺼져 있던 초). 저장이 없거나 깨졌으면 (None, 0)."""
     try:
-        with open(path, encoding="utf-8") as f:
-            d = json.load(f)
+        if WEB and path is None:
+            store = _web_storage()
+            text = store.getItem(WEB_KEY) if store is not None else None
+            if not text:
+                return None, 0.0
+            d = json.loads(str(text))
+        else:
+            with open(path or DEFAULT_PATH, encoding="utf-8") as f:
+                d = json.load(f)
         s = from_dict(d)
-    except (OSError, ValueError, KeyError, TypeError):
+    except Exception:
         return None, 0.0
     away = max(0.0, time.time() - float(d.get("saved_at", time.time())))
     return s, away

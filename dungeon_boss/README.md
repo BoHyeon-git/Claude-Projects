@@ -5,13 +5,33 @@
 
 ![게임 화면](docs/screenshot.png)
 
-## 실행
+## 웹에서 하기
+
+브라우저에서 바로 할 수 있습니다: https://claude.ai/artifact/LDWjtzFiZv2mRNBGcavGTP
+(처음 열 때 파이썬 엔진을 받느라 10~20초 걸립니다. 진행 상황은 브라우저에 저장됩니다.)
+
+## PC에서 실행
+
+1. [python.org](https://www.python.org/downloads/) 에서 Python 3.10 이상을 설치합니다.
+   Windows 설치 화면에서는 **"Add python.exe to PATH"** 를 꼭 체크하세요.
+2. 이 저장소를 내려받습니다 (GitHub의 **Code → Download ZIP** 후 압축 풀기, 또는 `git clone`).
+3. 실행합니다.
+   - **Windows**: `dungeon_boss` 폴더의 `run_windows.bat` 을 더블클릭
+   - **직접 실행 (Windows / macOS / Linux)**:
+     ```bash
+     cd dungeon_boss
+     pip install -r requirements.txt
+     python main.py        # macOS/Linux 는 python3
+     ```
+
+진행 상황은 `dungeon_boss/save.json` 에 10초마다, 그리고 창을 닫을 때 저장됩니다.
+
+개발용 명령:
 
 ```bash
-pip install -r requirements.txt
-python main.py          # 게임
-python -m pytest tests  # 규칙 테스트
-python tools/balance_check.py  # 상성·성장 속도 검증
+python -m pytest tests            # 규칙 테스트
+python tools/balance_check.py     # 상성·성장 속도 검증
+python tools/build_web.py         # 웹 버전을 build/web/ 에 만들기 (fonttools 필요)
 ```
 
 ## 조작
@@ -72,8 +92,15 @@ dungeon_boss/
 - 체력 2.5배에서는 예산 3,000~5,000 에서 차이가 0~1% 로 줄어듭니다 (기획서와 일치).
 - 단순한 자동 사장(욕심쟁이 알고리즘)은 첫 환생까지 **35~43분**이 걸렸습니다. 레벨업을 적극적으로 하는 사람은 이보다 빠를 것으로 보이며, 목표인 30분 안팎에 맞추려면 `data/balance.json` 으로 조정하면 됩니다.
 
-## 웹 배포 (아직 시험하지 않음)
+## 웹 버전의 구조
 
-메인 루프가 async 라서 `pip install pygbag && pygbag dungeon_boss` 로 변환할 수 있게 해 두었습니다.
+`tools/build_web.py` 가 브라우저 안에서 파이썬을 돌리는 [Pyodide](https://pyodide.org) (pygame-ce 포함) 로
+같은 코드를 그대로 실행하는 페이지(`web/index.html`)를 `build/web/` 에 만듭니다.
+
+- 게임 코드는 바꾸지 않고 그대로 씁니다. 브라우저에서는 저장만 `localStorage` 로 바뀝니다.
+- 한글 글꼴은 게임에 쓰이는 글자만 남겨 190KB 로 줄입니다.
+- 일부 호스팅이 `.py` 파일을 내려 주지 않아 `.py.txt` 로 넣고 페이지에서 원래 이름으로 되돌립니다.
+- Pyodide 는 기본으로 CDN(jsDelivr)에서 받습니다. `--bundle-pyodide <폴더>` 를 주면 Pyodide 파일을 함께 넣습니다.
+- 로컬에서 보기: `python -m http.server -d build/web 8000` 후 http://localhost:8000
 
 글꼴: 나눔고딕 (SIL Open Font License 1.1, `assets/fonts/LICENSE.txt`)

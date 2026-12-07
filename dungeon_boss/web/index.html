@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>던전 사장님</title>
+<meta name="claude:search" content="던전 사장님은 용사를 손님처럼 받아 깊이 끌어들였다가 쓰러뜨려 골드를 버는 방치형 던전 경영 게임입니다. 방마다 슬라임, 가시 바닥, 거미줄, 오크 같은 몬스터와 함정을 배치하고 손님 예보에 맞춰 순서를 바꿉니다. 옆에서 본 2D 던전 화면에서 용사들이 자동으로 지나가며, 타워 디펜스와 방치형 경영 게임을 섞은 장르입니다.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+/* VOICE: 어두운 지하 던전의 간판 · IDEA: 게임기 화면 테두리 · PICTURE: 게임 캔버스 자체
+   COLOUR: 게임과 같은 짙은 보라 바탕, 금색 강조 · TYPE: 시스템 고딕 · LAYOUT: 화면 가운데 16:9 캔버스 */
+:root{color-scheme:dark;--bg:#16141c;--ink:#e8e4f0;--dim:#968fa6;--gold:#facd50}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:16px/1.5 "Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR",sans-serif;overflow:hidden}
+#wrap{position:fixed;inset:0;display:grid;place-items:center}
+#stage{position:relative;width:min(100vw,calc(100vh*16/9));aspect-ratio:16/9}
+canvas{position:absolute;inset:0;width:100%;height:100%;display:block;outline:none;image-rendering:auto;background:#16141c}
+#load{position:absolute;inset:0;display:grid;place-content:center;gap:14px;text-align:center;background:var(--bg)}
+#load h1{margin:0;font-size:44px;line-height:1.05;color:var(--gold)}
+#load p{margin:0;color:var(--dim)}
+#bar{width:min(360px,70vw);height:8px;border-radius:4px;background:#2c2838;overflow:hidden;margin:4px auto 0}
+#bar i{display:block;height:100%;width:0;background:var(--gold);transition:width .3s}
+#err{color:#ec605c;max-width:640px;white-space:pre-wrap;font-size:13px}
+</style>
+</head>
+<body>
+<div id="wrap"><div id="stage">
+<canvas id="canvas" width="1280" height="720" tabindex="0"></canvas>
+<div id="load"><h1>던전 사장님</h1><p id="msg">파이썬 엔진을 불러오는 중…</p><div id="bar"><i id="fill"></i></div><p id="err"></p></div>
+</div></div>
+<script src="__PYODIDE__pyodide.js"></script>
+<script>
+{
+const msg = document.getElementById('msg'), fill = document.getElementById('fill'), err = document.getElementById('err');
+const step = (text, pct) => { msg.textContent = text; fill.style.width = pct + '%'; };
+const canvas = document.getElementById('canvas');
+canvas.addEventListener('contextmenu', e => e.preventDefault());
+canvas.addEventListener('mousedown', () => canvas.focus());
+// .zip/.whl 을 못 내려 주는 호스팅용: 같은 이름의 .b64.txt 가 있으면 그것을 받아 바이너리로 되돌린다
+const realFetch = window.fetch.bind(window);
+window.fetch = async (input, init) => {
+  const url = String(input instanceof Request ? input.url : input);
+  const m = url.match(/^([^?#]*\.(?:zip|whl))([?#].*)?$/);
+  if (m) {
+    const alt = await realFetch(m[1] + '.b64.txt' + (m[2] || ''));
+    if (alt.ok) {
+      const bin = atob((await alt.text()).trim());
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      return new Response(bytes, { status: 200, headers: { 'Content-Type': 'application/octet-stream' } });
+    }
+  }
+  return realFetch(input, init);
+};
+async function start() {
+  step('파이썬 엔진을 불러오는 중…', 10);
+  const py = await loadPyodide({ indexURL: new URL('__PYODIDE__', location.href).href });
+  step('pygame 을 불러오는 중…', 45);
+  await py.loadPackage('pygame-ce');
+  step('게임 파일을 불러오는 중…', 70);
+  const files = await (await fetch('manifest.json')).json();
+  const root = '/home/pyodide/dungeon_boss/';
+  let done = 0;
+  await Promise.all(files.map(async f => {
+    const res = await fetch(f.endsWith('.py') ? f + '.txt' : f);
+    if (!res.ok) throw new Error(f + ' 을(를) 불러오지 못했습니다 (' + res.status + ')');
+    const buf = new Uint8Array(await res.arrayBuffer());
+    const dir = (root + f).split('/').slice(0, -1).join('/');
+    py.FS.mkdirTree(dir);
+    py.FS.writeFile(root + f, buf);
+    step('게임 파일을 불러오는 중…', 70 + Math.round(25 * ++done / files.length));
+  }));
+  py.canvas.setCanvas2D(canvas);
+  step('개업 준비 중…', 100);
+  const save = () => { try { py.runPython('import main; main.save_now()'); } catch (e) {} };
+  document.addEventListener('visibilitychange', () => { if (document.hidden) save(); });
+  window.addEventListener('pagehide', save);
+  setTimeout(() => { document.getElementById('load').remove(); canvas.focus(); }, 300);
+  await py.runPythonAsync(`
+import os, sys
+os.chdir('${root}')
+sys.path.insert(0, '${root}')
+import main
+await main.main()
+`);
+}
+start().catch(e => { msg.textContent = '게임을 시작하지 못했습니다'; err.textContent = String(e && e.message || e).slice(-800); });
+}
+</script>
+</body>
+</html>
