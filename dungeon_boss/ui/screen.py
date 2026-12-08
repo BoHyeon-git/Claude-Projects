@@ -99,6 +99,7 @@ class GameScreen:
         self.floaters: list[Floater] = []
         self.anim = 0.0
         self.confirm_prestige = False
+        self.confirm_reset = False
         self.mouse = (0, 0)
 
     # ------------------------------------------------------------ 공용
@@ -115,6 +116,7 @@ class GameScreen:
         self.modal = name
         self.modal_data = data
         self.confirm_prestige = False
+        self.confirm_reset = False
 
     def text(self, txt, font, color, pos, anchor="topleft"):
         img = font.render(str(txt), True, color)
@@ -580,7 +582,7 @@ class GameScreen:
         x += 178
         self.button((x, y, 110, 60), "도감", lambda: self.open_modal("codex"), sub=f"{sum(s.codex.values()):,}명 처치")
         x += 118
-        self.button((x, y, 110, 60), "도움말", lambda: self.open_modal("help"), sub="규칙 보기")
+        self.button((x, y, 110, 60), "도움말", lambda: self.open_modal("help"), sub="규칙 · 다시 하기")
         x += 130
         self.text("배치 저장", self.f16b, TEXT, (x, y + 4))
         if s.perks["layouts"]:
@@ -722,6 +724,25 @@ class GameScreen:
             self.text(body, self.f14, TEXT, (r.x + 150, y + 2))
             y += 34
         self.button((r.centerx - 90, r.bottom - 62, 180, 44), "영업 시작", self.close_modal, style="primary")
+        if self.confirm_reset:
+            self.button((r.x + 24, r.bottom - 62, 220, 44), "정말 지웁니다", self.do_reset, sub="", style="danger")
+            self.text("한 번 더 누르면 인증서·특전·도감까지 모두 사라집니다", self.f14, RED, (r.x + 26, r.bottom - 74), "midleft")
+        else:
+            self.button((r.x + 24, r.bottom - 62, 180, 44), "처음부터 다시 하기", self.ask_reset, style="danger", font=self.f14)
+
+    def ask_reset(self):
+        self.confirm_reset = True
+
+    def do_reset(self):
+        """인증서·특전·도감까지 모두 지우고 새로 개업한다."""
+        from game.state import GameState
+
+        fresh = GameState()
+        fresh.add_log("새로 개업했습니다! 슬라임 2마리로 시작해 보세요")
+        self.set_state(fresh)
+        self.floaters = []
+        self.modal = None
+        self.notify("처음부터 다시 시작합니다")
 
     def draw_modal_offline(self):
         d = self.modal_data

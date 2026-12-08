@@ -66,10 +66,20 @@ class Screen {
     this.floaters = [];
     this.anim = 0;
     this.confirmPrestige = false;
+    this.confirmReset = false;
     this.mouse = [-1, -1];
   }
   notify(msg) { if (msg) { this.toast = msg; this.toastT = 2.5; } }
-  openModal(name, data = {}) { this.modal = name; this.modalData = data; this.confirmPrestige = false; }
+  openModal(name, data = {}) { this.modal = name; this.modalData = data; this.confirmPrestige = this.confirmReset = false; }
+  reset() { // 인증서·특전·도감까지 모두 지우고 새로 개업한다
+    this.s = new GameState(D);
+    this.s.addLog("새로 개업했습니다! 슬라임 2마리로 시작해 보세요");
+    saveGame(this.s);
+    this.selected = 0;
+    this.floaters = [];
+    this.modal = null;
+    this.notify("처음부터 다시 시작합니다");
+  }
 
   // ---- 그리기 도구
   text(str, font, color, x, y, anchor = "topleft") {
@@ -462,7 +472,7 @@ class Screen {
     const kills = Object.values(s.codex).reduce((a, b) => a + b, 0);
     this.button({ x, y, w: 110, h: 60 }, "도감", () => this.openModal("codex"), { sub: `${fmt(kills)}명 처치` });
     x += 118;
-    this.button({ x, y, w: 110, h: 60 }, "도움말", () => this.openModal("help"), { sub: "규칙 보기" });
+    this.button({ x, y, w: 110, h: 60 }, "도움말", () => this.openModal("help"), { sub: "규칙 · 다시 하기" });
     x += 130;
     this.text("배치 저장", F.f16b, C.TEXT, x, y + 4);
     if (!s.perks.layouts) {
@@ -565,6 +575,10 @@ class Screen {
     let y = r.y + 68;
     for (const [h, b] of lines) { this.text(h, F.f16b, C.GOLD, r.x + 28, y); this.text(b, F.f14, C.TEXT, r.x + 150, y + 2); y += 34; }
     this.button({ x: r.x + r.w / 2 - 90, y: r.y + r.h - 62, w: 180, h: 44 }, "영업 시작", () => (this.modal = null), { style: "primary" });
+    if (this.confirmReset) {
+      this.button({ x: r.x + 24, y: r.y + r.h - 62, w: 220, h: 44 }, "정말 지웁니다", () => this.reset(), { style: "danger" });
+      this.text("한 번 더 누르면 인증서·특전·도감까지 모두 사라집니다", F.f14, C.RED, r.x + 26, r.y + r.h - 74, "midleft");
+    } else this.button({ x: r.x + 24, y: r.y + r.h - 62, w: 180, h: 44 }, "처음부터 다시 하기", () => (this.confirmReset = true), { style: "danger", font: F.f14 });
   }
   modal_offline() {
     const d = this.modalData, r = this.frame("어서 오세요, 사장님", 560, 260), secs = d.seconds || 0;
@@ -587,6 +601,7 @@ function start() {
     state.addLog("다시 영업을 시작합니다");
     if (gold >= 1) ui.openModal("offline", { seconds: Math.min(away, D.balance.offline_max_seconds), gold });
   }
+  ui.draw(0); // 첫 프레임 전에 눌러도 버튼이 반응하도록 바로 한 번 그린다
   window.__game = ui;
 
   const toCanvas = (e) => {
