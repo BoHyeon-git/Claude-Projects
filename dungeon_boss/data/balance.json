@@ -1,0 +1,31 @@
+{
+  "start_gold": 100,
+  "start_rooms": 3,
+  "max_rooms": 10,
+  "walk_time": 1.0,
+  "spawn_interval": 5.0,
+  "day_length": 180.0,
+  "main_guest_share": 0.7,
+  "levelup_base": 1.5,
+  "level_damage_step": 0.25,
+  "expand_base": 300,
+  "expand_mult": 3,
+  "stay_bonus_step": 0.25,
+  "last_room_mult": 1.5,
+  "steal_ratio": 0.05,
+  "hero_level_per_notoriety": 300,
+  "hero_hp_growth": 1.2,
+  "hero_gold_growth": 1.1,
+  "prestige_min_notoriety": 2000,
+  "certificate_divisor": 500,
+  "offline_max_seconds": 28800,
+  "offline_ratio": 0.5,
+  "codex_kills": 100,
+  "codex_bonus": 0.10,
+  "perks": {
+    "layouts":  {"name": "배치 저장",  "price": 1, "desc": "배치 3개를 저장해 한 번에 교체"},
+    "regulars": {"name": "단골 손님",  "price": 1, "price_step": 1, "repeatable": true, "bonus": 0.25, "desc": "골드 수입 +25%"},
+    "wide":     {"name": "넓은 개업",  "price": 2, "desc": "방 4칸으로 시작"},
+    "oracle":   {"name": "점술사 계약", "price": 2, "desc": "손님 예보를 이틀 앞까지 표시"}
+  }
+}

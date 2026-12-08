@@ -1,0 +1,8 @@
+{
+  "slime":    {"name": "슬라임",   "kind": "monster", "cost": 50,   "hold": 4, "dps": 3,  "unlock": 0,   "color": [110, 200, 120]},
+  "spikes":   {"name": "가시 바닥", "kind": "trap",    "cost": 80,   "hit": 15,           "unlock": 0,   "color": [170, 170, 185]},
+  "web":      {"name": "거미줄",   "kind": "trap",    "cost": 150,  "web": 2,            "unlock": 50,  "color": [225, 225, 235], "no_levelup": true},
+  "skeleton": {"name": "해골 병사", "kind": "monster", "cost": 200,  "hold": 3, "dps": 10, "unlock": 50,  "color": [235, 225, 190]},
+  "gas":      {"name": "독가스",   "kind": "trap",    "cost": 500,  "hold": 5, "dps": 8,  "unlock": 150, "color": [150, 210, 60]},
+  "orc":      {"name": "오크",     "kind": "monster", "cost": 1000, "hold": 3, "dps": 30, "unlock": 150, "color": [90, 140, 70]}
+}

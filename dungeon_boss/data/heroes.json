@@ -1,0 +1,7 @@
+{
+  "apprentice": {"name": "견습 모험가", "hp": 20,  "gold": 20,   "notoriety": 1,   "unlock": 0,    "color": [120, 170, 240]},
+  "rogue":      {"name": "도적",       "hp": 40,  "gold": 45,   "notoriety": 3,   "unlock": 50,   "trap_resist": 0.75, "color": [150, 110, 200]},
+  "warrior":    {"name": "전사",       "hp": 100, "gold": 90,   "notoriety": 8,   "unlock": 150,  "monster_resist": 0.75, "color": [220, 120, 80]},
+  "mage":       {"name": "마법사",     "hp": 80,  "gold": 150,  "notoriety": 20,  "unlock": 400,  "shields": 2, "color": [90, 200, 220]},
+  "boss":       {"name": "용사 파티",   "hp": 400, "gold": 1000, "notoriety": 100, "unlock": 1000, "shields": 2, "boss": true, "color": [250, 210, 70]}
+}
