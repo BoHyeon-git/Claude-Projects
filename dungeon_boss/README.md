@@ -8,7 +8,7 @@
 ## 웹에서 하기
 
 브라우저에서 바로 할 수 있습니다: https://claude.ai/artifact/LDWjtzFiZv2mRNBGcavGTP
-(처음 열 때 파이썬 엔진을 받느라 10~20초 걸립니다. 진행 상황은 브라우저에 저장됩니다.)
+(진행 상황은 그 브라우저에 저장됩니다.)
 
 ## PC에서 실행
 
@@ -31,7 +31,7 @@
 ```bash
 python -m pytest tests            # 규칙 테스트
 python tools/balance_check.py     # 상성·성장 속도 검증
-python tools/build_web.py         # 웹 버전을 build/web/ 에 만들기 (fonttools 필요)
+python tools/build_web.py         # 웹 버전을 build/web/index.html 한 파일로 만들기
 ```
 
 ## 조작
@@ -94,13 +94,13 @@ dungeon_boss/
 
 ## 웹 버전의 구조
 
-`tools/build_web.py` 가 브라우저 안에서 파이썬을 돌리는 [Pyodide](https://pyodide.org) (pygame-ce 포함) 로
-같은 코드를 그대로 실행하는 페이지(`web/index.html`)를 `build/web/` 에 만듭니다.
+claude.ai 페이지는 외부에서 파이썬 엔진(Pyodide)을 내려받을 수 없어서, 웹 버전은 같은 규칙을 JavaScript 로 옮겨 만들었습니다.
 
-- 게임 코드는 바꾸지 않고 그대로 씁니다. 브라우저에서는 저장만 `localStorage` 로 바뀝니다.
-- 한글 글꼴은 게임에 쓰이는 글자만 남겨 190KB 로 줄입니다.
-- 일부 호스팅이 `.py` 파일을 내려 주지 않아 `.py.txt` 로 넣고 페이지에서 원래 이름으로 되돌립니다.
-- Pyodide 는 기본으로 CDN(jsDelivr)에서 받습니다. `--bundle-pyodide <폴더>` 를 주면 Pyodide 파일을 함께 넣습니다.
-- 로컬에서 보기: `python -m http.server -d build/web 8000` 후 http://localhost:8000
+- `web/logic.js`: `game/` 의 규칙을 그대로 옮긴 것 (전투 계산, 영업, 환생, 저장 형식)
+- `web/ui.js`: `ui/screen.py` 와 같은 화면을 canvas 에 그린다
+- `tools/build_web.py`: `data/*.json` 과 두 파일을 넣어 `build/web/index.html` 한 파일을 만든다
+- 수치는 PC 버전과 같은 `data/*.json` 을 쓰므로 밸런스는 한곳에서 고치면 된다
+- 규칙을 바꾸면 양쪽을 함께 고쳐야 한다. `tests/test_web_logic.py` 가 무작위 배치 400개로 두 버전의 전투 결과를 대조한다 (node 필요)
+- 저장은 브라우저의 `localStorage`, 글꼴은 Google Fonts 의 나눔고딕
 
 글꼴: 나눔고딕 (SIL Open Font License 1.1, `assets/fonts/LICENSE.txt`)
