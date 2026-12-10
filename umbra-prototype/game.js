@@ -192,7 +192,7 @@
       const L = Play.L, n = L.n;
       AudioFX.step(cell);
       Play.reach = C.reachable(L, Play.map, cell); Play.reachHasGoal = Play.reach.has(L.goal);
-      if (!Play.visited.has(cell)) { Play.visited.add(cell); Play.hintTimer = 0; Play.hintCell = -1; }
+      if (!Play.visited.has(cell)) { Play.visited.add(cell); Play.hintTimer = 0; Play.guideOn = false; }
       Play.lvl.fireflies.forEach(([x, y], i) => {
         if (!Play.collected[i] && y * n + x === cell) { Play.collected[i] = true; AudioFX.collect(); haptic(10); Fx.burst(x + .5, y + .5, '#FFD75E', 14); Hud.dots(i); }
       });
@@ -263,9 +263,15 @@
       SunController.set(Play.sun); ShadowGrid.update(true);
       Play.collected = [false, false, false];
       Play.rec = []; Play.recAcc = 0; Play.rec.push(RewindSystem.snap());
-      Play.particles = []; Play.visited = new Set([Play.L.start]); Play.hintTimer = 0; Play.hintCell = -1;
+      Play.particles = []; Play.visited = new Set([Play.L.start]); Play.hintTimer = 0; Play.guideOn = false; Guide.key = '';
       Play.mode = 'play'; Play.clearT = 0; Play.flash = 0; Play.dragDone = false; Play.tapDone = false;
       Play.tut = Play.lvl.tutorial && !SaveSystem.data.seen[Play.lvl.tutorial] ? Play.lvl.tutorial : null; Play.tutT = 0;
+      // 튜토리얼 판(1-1~1-3)은 깨기 전까지 이동 표시로 다음 행동을 계속 보여준다
+      Play.tutGuide = !!Play.lvl.tutorial && !SaveSystem.cleared(i);
+      // 1-3 첫 시도: 일부러 '바로 해를 옮기라'고 안내해서 흩어짐 → 되감기를 겪게 한다
+      Play.naive = Play.lvl.tutorial === 'rewind' && !SaveSystem.data.seen.rewind;
+      if (Play.naive) { const r = C.solve(Play.L, Play.sun, Play.L.start), ph = r.phases.find(p => p.type === 'sun'); Play.naiveDeg = ph ? ph.to.deg : Play.sun; }
+      Play.showRewindHand = false; $('#rwHand').classList.remove('on');
       // 1-3 전에는 되감기 버튼이 없다. 처음 흩어질 때 빛나며 나타난다
       const rw = $('#btnRewind');
       rw.classList.toggle('hidden', i <= 2 && !SaveSystem.data.seen.rewind);
@@ -322,13 +328,11 @@
         if (Play.lvl.autoWalk && !u.path && !Play.dragging && Play.reach && Play.reach.has(Play.L.goal)) UmbraAgent.walkTo(Play.L.goal);
         RewindSystem.record(dt);
         // 막힘 힌트
-        if (SaveSystem.s.hint && Play.hintCell < 0) {
+        if (SaveSystem.s.hint && !Play.guideOn && !Play.tutGuide) {
           Play.hintTimer += dt;
-          if (Play.hintTimer > TUNE.hintAfter) {
-            const r = C.solve(Play.L, Play.sun, UmbraAgent.stand());
-            Play.hintCell = r.solvable && r.firstWalk ? r.firstWalk.cell : -2;
-          }
+          if (Play.hintTimer > TUNE.hintAfter) Play.guideOn = true;
         }
+        Guide.update();
         Play.sunVis = Play.sun;
         break;
       }
@@ -353,6 +357,9 @@
           RewindSystem.restore(Play.rec[Play.rec.length - 1]);
           Play.mode = 'reform'; Play.scatterT = 0;
           if (!SaveSystem.data.seen.rewind) { SaveSystem.data.seen.rewind = true; SaveSystem.save(); const b = $('#btnRewind'); b.classList.remove('hidden'); b.classList.add('glow'); }
+          // 1-3: 흩어진 뒤 되감기 버튼을 누르는 손을 보여주고, 그다음부터 올바른 순서를 안내
+          if (Play.naive) { Play.naive = false; Play.showRewindHand = true; Guide.key = ''; $('#rwHand').classList.add('on');
+            clearTimeout(Play.rwHandT); Play.rwHandT = setTimeout(() => { Play.showRewindHand = false; $('#rwHand').classList.remove('on'); }, 6000); }
         }
         break;
       }
@@ -391,9 +398,10 @@
     if (Screens.cur === 'play' || Screens.cur === 'paused' || Screens.cur === 'settingsPlay') {
       ctx.fillStyle = skyColor(Play.sunVis); ctx.fillRect(0, 0, W, H);
       drawSunArc(Play.sunVis);
+      Guide.drawSky();
       drawBoard(Play, true);
       if (Play.mode !== 'clearing' && Play.mode !== 'done') drawSlider();
-      drawTutorial();
+      Guide.drawTop();
     } else if (Screens.cur === 'title') {
       ctx.fillStyle = skyColor(Title.sun); ctx.fillRect(0, 0, W, H);
       drawSunArc(Title.sun, true);
@@ -429,7 +437,7 @@
     // 판 두께
     poly([P(0, n), P(n, n), [P(n, n)[0], P(n, n)[1] + V.depth], [P(0, n)[0], P(0, n)[1] + V.depth]], '#DDB58C');
     poly([P(n, 0), P(n, n), [P(n, n)[0], P(n, n)[1] + V.depth], [P(n, 0)[0], P(n, 0)[1] + V.depth]], '#C79C72');
-    const showReach = live && S.reach && (S.dragging || S.mode === 'play' && Play.tut === 'tap');
+    const showReach = live && S.reach && S.dragging;
     const pulse = .5 + .5 * Math.sin(t * 4);
     for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
       const i = y * n + x, sh = map[i] === 1, odd = (x + y) & 1;
@@ -443,10 +451,7 @@
     ctx.save(); ctx.setLineDash([5, 5]); ctx.strokeStyle = 'rgba(255,255,255,.95)'; ctx.lineWidth = 2;
     poly([P(gx + .1, gy + .1), P(gx + .9, gy + .1), P(gx + .9, gy + .9), P(gx + .1, gy + .9)]); ctx.stroke(); ctx.restore();
     // 힌트: 반딧불 하나가 다음 칸에서 깜빡인다
-    if (live && Play.hintCell >= 0) {
-      const hx = Play.hintCell % n + .5, hy = ((Play.hintCell / n) | 0) + .5, [px, py] = P(hx, hy, .35);
-      glow(px, py, V.tw * (.25 + .12 * pulse), `rgba(255,215,94,${.35 + .4 * pulse})`);
-    }
+    if (live) Guide.drawFloor();
 
     // 깊이 정렬해 그릴 것들
     const items = [];
@@ -576,10 +581,10 @@
   }
 
   // 글 없는 온보딩: 손 모양 아이콘
-  function drawHand(x, y, press) {
+  function drawHand(x, y, press, alpha = 1) {
     const s = V.W / 390;
     ctx.save(); ctx.translate(x, y); ctx.scale(s, s);
-    ctx.globalAlpha = .9;
+    ctx.globalAlpha = .92 * alpha;
     if (press) { ctx.strokeStyle = 'rgba(255,255,255,.9)'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(0, 0, 10 + 12 * press, 0, TAU); ctx.stroke(); }
     ctx.fillStyle = '#FDF4E6'; ctx.strokeStyle = '#2A2350'; ctx.lineWidth = 2.2; ctx.lineJoin = 'round';
     ctx.beginPath();
@@ -588,20 +593,86 @@
     ctx.lineTo(16, 14); ctx.quadraticCurveTo(14, 24, 4, 24); ctx.lineTo(0, 24); ctx.quadraticCurveTo(-8, 22, -12, 10); ctx.lineTo(-14, 4); ctx.quadraticCurveTo(-11, 0, -7, 4); ctx.closePath();
     ctx.fill(); ctx.stroke(); ctx.restore();
   }
-  function drawTutorial() {
-    if (!Play.tut || Play.mode !== 'play') return;
-    const t = Play.tutT;
-    if (Play.tut === 'drag' && !Play.dragDone) {
-      const k = (Math.sin(t * 1.6) + 1) / 2; drawHand(V.W / 2 + lerp(-60, 60, k) * V.W / 390, V.sliderY + 22, 0);
-    }
-    if (Play.tut === 'tap' && Play.dragDone && !Play.tapDone && Play.reach) {
-      // 갈 수 있는 칸 중 가장 먼 곳을 가리킨다
-      const n = Play.L.n; let best = -1, bd = -1;
-      for (const c of Play.reach) { const d = Math.abs(c % n - Play.umb.x) + Math.abs(((c / n) | 0) - Play.umb.y); if (c !== Play.umb.cell && d > bd) { bd = d; best = c; } }
-      if (best >= 0) { const [px, py] = P(best % n + .5, ((best / n) | 0) + .5); drawHand(px + 4, py + 6, (t * 1.2) % 1); }
-    }
-    if (Play.tut === 'tap' && !Play.dragDone) { const k = (Math.sin(t * 1.6) + 1) / 2; drawHand(V.W / 2 + lerp(-60, 60, k) * V.W / 390, V.sliderY + 22, 0); }
-  }
+  /* ───────── Guide: 글 없는 안내 — 다음 행동을 화면에 직접 표시 ─────────
+     솔버가 지금 상태에서 가장 우아한 해법의 첫 구간을 찾는다.
+     해 조정이면 궤도 위 '유령 태양' + 흐르는 화살표 + 손 스와이프,
+     걷기면 바닥에 흐르는 길 화살표 + 도착 칸을 탭하는 손. */
+  const Guide = {
+    key: '', step: null,
+    visible() {
+      const u = Play.umb;
+      return Play.mode === 'play' && u && !u.path && !Play.showRewindHand && (Play.tutGuide || Play.guideOn)
+        && !(Play.lvl.autoWalk && Play.reachHasGoal && !Play.dragging);
+    },
+    update() {
+      if (!this.visible()) return;
+      const stand = UmbraAgent.stand(), d = Math.round(Play.sun), key = d + ':' + stand + ':' + (Play.naive ? 1 : 0);
+      if (key === this.key) return;
+      this.key = key; this.step = null; this.born = Play.t;
+      if (Play.naive) { if (d !== Play.naiveDeg) this.step = { type: 'sun', deg: Play.naiveDeg }; return; }
+      if (Play.map[stand] !== 1) return;
+      const r = C.solve(Play.L, d, stand);
+      if (!r.solvable || !r.phases.length) return;
+      const ph = r.phases[0];
+      if (ph.type === 'sun') this.step = { type: 'sun', deg: ph.to.deg };
+      else { const path = C.findPath(Play.L, Play.map, stand, ph.to.cell); if (path) this.step = { type: 'walk', cell: ph.to.cell, path }; }
+    },
+    fade() { return clamp((Play.t - (this.born || 0)) / .35, 0, 1); },
+    drawSky() {
+      const st = this.step; if (!this.visible() || !st || st.type !== 'sun') return;
+      const { arcX: cx, arcY: cy, arcR: R } = V, s = V.W / 390, t = Play.t, A = this.fade();
+      const a0 = Play.sun * Math.PI / 180, a1 = st.deg * Math.PI / 180;
+      ctx.save(); ctx.globalAlpha = A;
+      // 지금 해 → 목표 해: 흐르는 점선
+      ctx.strokeStyle = 'rgba(240,150,40,.9)'; ctx.lineWidth = 4 * s; ctx.lineCap = 'round';
+      ctx.setLineDash([1, 11 * s]); ctx.lineDashOffset = -t * 40 * s;
+      ctx.beginPath(); ctx.arc(cx, cy, R, Math.PI + a0, Math.PI + a1, a1 < a0); ctx.stroke(); ctx.setLineDash([]);
+      // 유령 태양
+      const gx = cx - R * Math.cos(a1), gy = cy - R * Math.sin(a1), k = (t * .8) % 1;
+      ctx.strokeStyle = `rgba(240,150,40,${.6 * (1 - k)})`; ctx.lineWidth = 2.5 * s;
+      ctx.beginPath(); ctx.arc(gx, gy, (16 + 22 * k) * s, 0, TAU); ctx.stroke();
+      ctx.fillStyle = 'rgba(255,179,71,.28)'; ctx.beginPath(); ctx.arc(gx, gy, 16 * s, 0, TAU); ctx.fill();
+      ctx.setLineDash([4 * s, 4 * s]); ctx.strokeStyle = 'rgba(240,150,40,.95)'; ctx.lineWidth = 2.2 * s;
+      ctx.beginPath(); ctx.arc(gx, gy, 16 * s, 0, TAU); ctx.stroke();
+      ctx.restore();
+    },
+    drawFloor() {
+      const st = this.step; if (!this.visible() || !st || st.type !== 'walk') return;
+      const n = Play.L.n, t = Play.t, path = st.path, A = this.fade();
+      ctx.save(); ctx.globalAlpha = A; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+      // 칸 사이마다 셰브론, 앞쪽으로 빛이 흘러간다
+      for (let i = 0; i < path.length - 1; i++) {
+        const a = path[i], b = path[i + 1];
+        const [x0, y0] = P(a % n + .5, ((a / n) | 0) + .5), [x1, y1] = P(b % n + .5, ((b / n) | 0) + .5);
+        const mx = (x0 + x1) / 2, my = (y0 + y1) / 2, ang = Math.atan2(y1 - y0, x1 - x0), sz = V.tw * .12;
+        const w = ((t * 3 - i) % (path.length + 1) + path.length + 1) % (path.length + 1), hi = w < 1 ? 1 - w : 0;
+        ctx.strokeStyle = `rgba(255,255,255,${.5 + .5 * hi})`; ctx.lineWidth = Math.max(2.5, V.tw * (.045 + .02 * hi));
+        ctx.save(); ctx.translate(mx, my); ctx.rotate(ang);
+        ctx.beginPath(); ctx.moveTo(-sz * .6, -sz); ctx.lineTo(sz * .5, 0); ctx.lineTo(-sz * .6, sz); ctx.stroke(); ctx.restore();
+      }
+      // 도착 칸: 숨쉬는 테두리
+      const c = st.cell, x = c % n, y = (c / n) | 0, p = .5 + .5 * Math.sin(t * 5);
+      ctx.strokeStyle = `rgba(255,255,255,${.6 + .4 * p})`; ctx.lineWidth = 2.5;
+      const m = .12 - .05 * p;
+      poly([P(x + m, y + m), P(x + 1 - m, y + m), P(x + 1 - m, y + 1 - m), P(x + m, y + 1 - m)]); ctx.stroke();
+      ctx.restore();
+    },
+    drawTop() {
+      const st = this.step; if (!this.visible() || !st) return;
+      const t = Play.t, A = this.fade();
+      if (st.type === 'sun') {
+        if (Play.dragging) return;
+        // 판 아래에서 손가락이 해를 옮길 방향으로 쓸어 준다 (상대 드래그)
+        const dir = Math.sign(st.deg - Play.sun) || 1, k = (t * .7) % 1, s = V.W / 390;
+        const x = V.W / 2 + dir * lerp(-55, 55, ease(Math.min(1, k * 1.3))) * s;
+        const a = k < .1 ? k / .1 : k > .8 ? (1 - k) / .2 : 1;
+        drawHand(x, V.sliderY + 24 * s, 0, a * A);
+      } else {
+        const n = Play.L.n, c = st.cell, [px, py] = P(c % n + .5, ((c / n) | 0) + .5);
+        drawHand(px + 2, py + 20 * V.W / 390, (t * 1.1) % 1, A); // 손가락 끝이 칸 중심에
+      }
+    },
+  };
 
   /* ───────── InputRouter: 빈 곳 드래그 = 태양, 탭 = 이동 ───────── */
   const InputRouter = {
@@ -809,7 +880,7 @@
     ['haptics', '진동', '그림자 경계와 빛 노출', '<rect x="8" y="4" width="8" height="16" rx="2" fill="none" stroke="#2A2350" stroke-width="2"/><path d="M4 9v6M20 9v6" stroke="#2A2350" stroke-width="2" stroke-linecap="round"/>'],
     ['sound', '소리', '발걸음 멜로디', '<path d="M5 10h3l5-4v12l-5-4H5z" fill="#2A2350"/><path d="M16 9a4 4 0 0 1 0 6" stroke="#2A2350" stroke-width="2" fill="none"/>'],
     ['reduceMotion', '모션 줄이기', '클리어 타임랩스 생략', '<circle cx="12" cy="12" r="7" fill="none" stroke="#2A2350" stroke-width="2"/><path d="M12 8v4l3 2" stroke="#2A2350" stroke-width="2" fill="none"/>'],
-    ['hint', '막힘 힌트', '30초 멈추면 반딧불이 길을 알려줌', '<circle cx="12" cy="12" r="5" fill="#F5C545"/><circle cx="12" cy="12" r="9" fill="none" stroke="#F5C545" stroke-width="1.5" opacity=".5"/>'],
+    ['hint', '막힘 안내', '30초 멈추면 다음 행동을 화면에 표시', '<circle cx="12" cy="12" r="5" fill="#F5C545"/><circle cx="12" cy="12" r="9" fill="none" stroke="#F5C545" stroke-width="1.5" opacity=".5"/>'],
   ];
   function renderOpts() {
     $('#opts').innerHTML = OPTS.map(([k, t, d, ic]) => `<div class="opt"><span class="ic"><svg width="22" height="22" viewBox="0 0 24 24">${ic}</svg></span><span class="t">${t}<small>${d}</small></span><button class="tog" role="switch" data-k="${k}" aria-checked="${!!SaveSystem.s[k]}" aria-label="${t}"></button></div>`).join('');
@@ -855,13 +926,14 @@
   // 버튼
   $('#btnPause').addEventListener('click', () => { if (Play.mode === 'play' || Play.mode === 'rewind') Screens.show('paused'); });
   $('#btnResume').addEventListener('click', () => Screens.show('play'));
+  $('#btnGuide').addEventListener('click', () => { Play.guideOn = true; Guide.key = ''; Screens.show('play'); });
   $('#btnRestart').addEventListener('click', () => Flow.restart());
   $('#btnToMap').addEventListener('click', () => Screens.show('map'));
   $('#btnSettings2').addEventListener('click', () => Screens.settings('pause'));
   $('#btnCloseSettings').addEventListener('click', () => Screens.closeSettings());
   $('#pause').addEventListener('click', e => { if (e.target.id === 'pause') Screens.show('play'); });
   const rw = $('#btnRewind');
-  const rwOn = e => { e.preventDefault(); AudioFX.init(); if (Play.mode !== 'play' && Play.mode !== 'rewind') return; Play.rewindHeld = true; rw.classList.add('held'); rw.classList.remove('glow'); try { rw.setPointerCapture(e.pointerId); } catch (_) {} };
+  const rwOn = e => { e.preventDefault(); AudioFX.init(); if (Play.showRewindHand) { Play.showRewindHand = false; $('#rwHand').classList.remove('on'); } if (Play.mode !== 'play' && Play.mode !== 'rewind') return; Play.rewindHeld = true; rw.classList.add('held'); rw.classList.remove('glow'); try { rw.setPointerCapture(e.pointerId); } catch (_) {} };
   const rwOff = () => { Play.rewindHeld = false; rw.classList.remove('held'); };
   rw.addEventListener('pointerdown', rwOn); rw.addEventListener('pointerup', rwOff); rw.addEventListener('pointercancel', rwOff); rw.addEventListener('lostpointercapture', rwOff);
   rw.addEventListener('contextmenu', e => e.preventDefault());
@@ -896,5 +968,5 @@
   if (hashIdx >= 0) { SaveSystem.data.unlockAll = true; Flow.start(hashIdx); } else Screens.show('title');
   requestAnimationFrame(frame);
 
-  window.Umbra = { Play, Flow, SaveSystem, SunController, UmbraAgent, Screens }; // 디버그용
+  window.Umbra = { Play, Flow, SaveSystem, SunController, UmbraAgent, Screens }; window.UmbraGuide = Guide; // 디버그용
 })();
