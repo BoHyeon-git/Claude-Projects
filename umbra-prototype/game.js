@@ -822,7 +822,9 @@
   $('#devReset').addEventListener('click', () => { const s = SaveSystem.data.settings; localStorage.removeItem(SaveSystem.key); SaveSystem.load(); SaveSystem.data.settings = s; SaveSystem.save(); toast('↺'); });
   $('#devSolver').addEventListener('click', () => {
     const lines = LEVELS.map((lv, i) => { const L = C.prepare(lv), r = C.solve(L, lv.sun, L.start); return `${lv.id}  ${lv.n}×${lv.n}  최소 구간 ${r.phases.length} (${r.phases.map(p => p.type === 'sun' ? `☀${p.from.deg}→${p.to.deg}` : '걷기').join(' · ')})`; });
-    alert('자동 솔버 (1° 단위)\n\n' + lines.join('\n'));
+    let box = $('#solverInfo');
+    if (!box) { box = document.createElement('pre'); box.id = 'solverInfo'; $('#settings .panel').appendChild(box); }
+    box.textContent = '자동 솔버 (1° 단위)\n' + lines.join('\n');
   });
 
   /* ───────── Screens ───────── */

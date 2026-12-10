@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="theme-color" content="#F4E7D6">
 <title>Umbra · 그림자 정원사 프로토타입</title>
+<meta name="claude:search" content="세로 화면 힐링 퍼즐 게임 프로토타입. 태양을 좌우로 끌어 쿼터뷰 정원의 그림자를 기울이고, 그림자 위에서만 걸을 수 있는 꼬마 정령을 씨앗까지 데려간다. 크림빛 타일과 청보라 그림자, 계절 지도와 되감기 버튼이 있는 빛과 그림자 퍼즐.">
 <style>
 /* VOICE: 조용하고 따뜻한, 말이 거의 없는 정원
    IDEA: 해를 손에 쥐고 그림자를 기울이는 디오라마
@@ -73,6 +74,7 @@ button:focus-visible,[role=button]:focus-visible{outline:3px solid var(--sun);ou
 .tog[aria-checked=true]{background:var(--shadow)}
 .tog[aria-checked=true]::after{transform:translateX(20px)}
 .dev{margin-top:10px;padding-top:10px;border-top:1px dashed #E3D3BF;display:flex;gap:8px;flex-wrap:wrap}
+#solverInfo{margin:10px 0 0;max-height:30vh;overflow:auto;font:11px/1.5 ui-monospace,Menlo,monospace;white-space:pre-wrap;color:#6E5F55;background:#F4E7D6;border-radius:12px;padding:10px}
 .dev button{font-size:12px;padding:7px 11px;border-radius:14px;background:#F4E7D6;color:#6E5F55}
 #btnCloseSettings{position:absolute;top:14px;right:14px;width:36px;height:36px;border-radius:50%;background:#F4E7D6;display:grid;place-items:center}
 
