@@ -78,6 +78,8 @@
     collect() { this.tone(1318.5, 0.5, 'sine', 0.1); this.tone(1975.5, 0.6, 'sine', 0.06, 0.08); },
     bloom() { [0, 2, 4, 5, 7].forEach((k, i) => this.tone(this.PENTA[k % 8] * (k > 6 ? 2 : 1), 1.2, 'sine', 0.08, i * 0.11)); },
     no() { this.tone(180, 0.12, 'sine', 0.06); },
+    thunk() { this.tone(140, 0.18, 'triangle', 0.14, 0, 0.6); this.tone(90, 0.12, 'sine', 0.1); },
+    creak() { this.tone(300, 0.22, 'triangle', 0.07, 0, 1.6); this.tone(620, 0.15, 'sine', 0.04, 0.08); },
   };
   const haptic = p => { if (SaveSystem.s.haptics && navigator.vibrate) try { navigator.vibrate(p); } catch (e) {} };
 
@@ -127,10 +129,10 @@
   // 판정과 화면이 같은 격자를 쓴다: 보이는 그림자 = 걸을 수 있는 그림자
   const ShadowGrid = {
     update(force) {
-      const d = Math.round(Play.sun);
-      if (d === Play.mapDeg && !force) return false;
+      const d = Math.round(Play.sun), key = Play.cfg * 1000 + d;
+      if (key === Play.mapKey && !force) return false;
       const prevReach = Play.reach;
-      Play.mapDeg = d; Play.map = Play.L.maps[d];
+      Play.mapKey = key; Play.mapDeg = d; Play.map = Play.L.mapAt(Play.cfg, d);
       Play.reach = Play.umb ? C.reachable(Play.L, Play.map, Play.umb.cell) : null;
       const hasGoal = Play.reach ? Play.reach.has(Play.L.goal) : false;
       if (Play.dragging && prevReach && Play.reach) {
@@ -200,11 +202,54 @@
     },
   };
 
+  /* ───────── Gimmicks: 여름 밀기 · 가을 돌리기 (GimmickBase 파생에 해당) ─────────
+     실제 상태는 Play.cfg 하나(솔버와 같은 인코딩). 화면용 위치·각도는 따라가며 보간한다. */
+  const Gimmicks = {
+    reset() {
+      const L = Play.L, arr = C.decode(L, Play.cfg), n = L.n;
+      Play.vis = { movers: L.movers.map((m, i) => ({ x: arr[i] % n, y: (arr[i] / n) | 0 })), rotors: L.rotors.map((r, j) => arr[L.movers.length + j] * 90), bump: L.movers.map(() => 0) };
+    },
+    update(dt, S = Play) {
+      const L = S.L; if (!S.vis) return;
+      const arr = C.decode(L, S.cfg), n = L.n, k = 1 - Math.pow(0.0002, dt);
+      S.vis.movers.forEach((v, i) => { v.x = lerp(v.x, arr[i] % n, k); v.y = lerp(v.y, (arr[i] / n) | 0, k); S.vis.bump[i] *= Math.pow(.002, dt); });
+      S.vis.rotors.forEach((a, j) => { S.vis.rotors[j] = lerp(a, arr[L.movers.length + j] * 90, k); });
+    },
+    // 움브가 서 있거나 들어가는 칸은 막을 수 없다
+    umbCells() { const u = Play.umb; return [UmbraAgent.stand(), u.to, u.from]; },
+    apply(t) {
+      Play.cfg = t.to; ShadowGrid.update(true);
+      Play.hintTimer = 0;
+    },
+    push(i, dir) {
+      const t = C.transitions(Play.L, Play.cfg).find(t => t.kind === 'push' && t.obj === i && t.dir[0] === dir[0] && t.dir[1] === dir[1]);
+      if (!t || t.blocks.some(c => this.umbCells().includes(c))) { Play.vis.bump[i] = 1; Play.vis.bumpDir = dir; AudioFX.no(); haptic(15); return false; }
+      this.apply(t); AudioFX.thunk(); haptic(12); return true;
+    },
+    rotate(j) {
+      const t = C.transitions(Play.L, Play.cfg).find(t => t.kind === 'rotate' && t.obj === j);
+      if (!t || t.blocks.some(c => this.umbCells().includes(c))) { AudioFX.no(); haptic(15); return false; }
+      this.apply(t); AudioFX.creak(); haptic(10); return true;
+    },
+    // 화면 좌표 → 움직일 수 있는 물체 (앞쪽 것부터)
+    hit(x, y) {
+      const L = Play.L, n = L.n, arr = C.decode(L, Play.cfg), hits = [];
+      const cellAt = (() => { const u = (x - V.ox) / (V.tw / 2), v = (y - V.oy) / (V.th / 2); const gx = Math.floor((u + v) / 2), gy = Math.floor((v - u) / 2); return gx >= 0 && gy >= 0 && gx < n && gy < n ? gy * n + gx : -1; })();
+      const inBox = (gx, gy, h, w) => { const [bx, by] = P(gx, gy); return Math.abs(x - bx) < V.tw * w && y < by + V.th * .55 && y > by - h * V.hu - V.tw * .2; };
+      L.movers.forEach((m, i) => { const c = arr[i], gx = c % n + .5, gy = ((c / n) | 0) + .5;
+        if (c === cellAt || inBox(gx, gy, C.MOVER[m.type].h, .42)) hits.push({ kind: 'mover', i, d: gx + gy }); });
+      L.rotors.forEach((r, j) => { const cells = C.rotorCells(L, r, arr[L.movers.length + j]);
+        if (cells.includes(cellAt) || inBox(r.x + .5, r.y + .5, r.type === 'fence' ? 1.1 : 3.4, r.type === 'fence' ? .5 : .55)) hits.push({ kind: 'rotor', i: j, d: r.x + r.y + 1 }); });
+      hits.sort((a, b) => b.d - a.d);
+      return hits[0] || null;
+    },
+  };
+
   /* ───────── RewindSystem: 0.1초마다 상태 저장, 길게 눌러 거꾸로 감기 ───────── */
   const RewindSystem = {
     snap() {
       const u = Play.umb;
-      return { sun: Play.sun, x: u.x, y: u.y, cell: u.cell, from: u.from, to: u.to, prog: u.prog, col: Play.collected.slice() };
+      return { sun: Play.sun, cfg: Play.cfg, x: u.x, y: u.y, cell: u.cell, from: u.from, to: u.to, prog: u.prog, col: Play.collected.slice() };
     },
     record(dt) {
       Play.recAcc += dt;
@@ -215,7 +260,7 @@
     },
     restore(s) {
       const u = Play.umb;
-      Play.sun = s.sun; ShadowGrid.update(true);
+      Play.sun = s.sun; Play.cfg = s.cfg; ShadowGrid.update(true);
       u.x = s.x; u.y = s.y; u.cell = s.cell; u.from = s.cell; u.to = s.cell; u.prog = 0; u.path = null; u.expose = 0;
       const was = Play.collected.slice();
       Play.collected = s.col.slice();
@@ -256,9 +301,11 @@
   /* ───────── Flow: 시작 / 흩어짐 / 클리어 ───────── */
   const Flow = {
     start(i) {
-      Play.idx = i; Play.lvl = LEVELS[i]; Play.L = C.prepare(Play.lvl);
+      Play.idx = i; Play.lvl = LEVELS[i]; Play.L = C.prepare(Play.lvl); Play.cfg = Play.L.cfg0;
+      Play.season = Play.lvl.season || 0;
       layoutBoard(Play.L.n);
-      Play.mapDeg = -1; Play.sun = Play.lvl.sun; Play.sunVis = Play.sun;
+      Gimmicks.reset();
+      Play.mapKey = -1; Play.mapDeg = -1; Play.sun = Play.lvl.sun; Play.sunVis = Play.sun;
       UmbraAgent.spawn(Play.L.start);
       SunController.set(Play.sun); ShadowGrid.update(true);
       Play.collected = [false, false, false];
@@ -288,7 +335,7 @@
     // 흩어진 뒤: 노출 직전 상태로 되감는다
     autoRewindTarget() {
       let k = Math.max(0, Play.exposeStartRec - 4);
-      while (k > 0) { const s = Play.rec[k]; if (Play.L.maps[Math.round(s.sun)][s.cell] === 1) break; k--; }
+      while (k > 0) { const s = Play.rec[k]; if (Play.L.mapAt(s.cfg, Math.round(s.sun))[s.cell] === 1) break; k--; }
       return k;
     },
     clear() {
@@ -318,6 +365,7 @@
     const u = Play.umb;
     Play.sliderOff *= Play.dragging ? 1 : Math.pow(0.0005, dt);
     Fx.update(dt);
+    Gimmicks.update(dt);
     Play.tutT += dt;
     switch (Play.mode) {
       case 'play': {
@@ -377,7 +425,7 @@
           // 지금 해 → 해 질 녘 → (밤을 건너) 해 뜰 녘 → 정오
           const total = (180 - Play.clearFrom) + 90, d = k * total;
           Play.sunVis = d < 180 - Play.clearFrom ? Play.clearFrom + d : d - (180 - Play.clearFrom);
-          Play.map = Play.L.maps[Math.round(Play.sunVis)];
+          Play.map = Play.L.mapAt(Play.cfg, Math.round(Play.sunVis));
         } else if (Play.clearT > T1 + 1.3) { Play.mode = 'done'; Screens.show('clear'); }
         break;
       }
@@ -385,9 +433,19 @@
   }
 
   /* ───────── Renderer ───────── */
-  function skyColor(deg) {
-    // 아침(살구) → 정오(크림) → 노을(분홍빛)
-    const a = [246, 222, 204], m = [244, 231, 214], e = [243, 212, 196];
+  // 계절 팔레트: 빛 칸 두 톤, 그림자 칸 두 톤, 판 옆면, 나무, 하늘 기준색
+  const PAL = [
+    { light: ['#F8E5CA', '#F2D8B5'], shade: ['#6E6BB0', '#6562A7'], side: ['#DDB58C', '#C79C72'], leaf: ['#7DA068', '#95BD80'], sky: [[246, 222, 204], [244, 231, 214], [243, 212, 196]] },
+    { light: ['#FBEAB9', '#F5DCA0'], shade: ['#6A69B4', '#6062AB'], side: ['#E0B87F', '#CB9D62'], leaf: ['#5E9A55', '#79B46A'], sky: [[250, 228, 196], [250, 238, 205], [247, 214, 186]] },
+    { light: ['#F8DCC0', '#F0CAA5'], shade: ['#716297', '#67598E'], side: ['#D9A57C', '#C18C62'], leaf: ['#E0894A', '#F0A85E'], bush: ['#D9824A', '#EDA266'], sky: [[245, 216, 196], [244, 224, 204], [240, 202, 184]] },
+    { light: ['#F5F6F9', '#E7EBF2'], shade: ['#5D6AA8', '#5662A0'], side: ['#D6DCE7', '#BFC7D6'], leaf: ['#7F9E8E', '#9CB8A8'], bush: ['#E3E8F0', '#FFFFFF'], sky: [[226, 231, 240], [236, 239, 245], [228, 222, 234]] },
+  ];
+  const MOONLIT = ['#C7D4F2', '#BCCAEC'], LANTERNLIT = ['#FBE6B0', '#F5D894'];
+  let pal = PAL[0];
+
+  function skyColor(deg, season = 0) {
+    // 아침 → 정오 → 노을 (계절마다 기준색이 다르다)
+    const [a, m, e] = PAL[season].sky;
     const t = deg / 180, c = t < .5 ? a.map((v, i) => lerp(v, m[i], t * 2)) : m.map((v, i) => lerp(v, e[i], (t - .5) * 2));
     return `rgb(${c.map(Math.round).join(',')})`;
   }
@@ -396,14 +454,15 @@
     const W = V.W, H = V.H;
     ctx.setTransform(V.dpr, 0, 0, V.dpr, 0, 0);
     if (Screens.cur === 'play' || Screens.cur === 'paused' || Screens.cur === 'settingsPlay') {
-      ctx.fillStyle = skyColor(Play.sunVis); ctx.fillRect(0, 0, W, H);
+      ctx.fillStyle = skyColor(Play.sunVis, Play.season); ctx.fillRect(0, 0, W, H);
       drawSunArc(Play.sunVis);
+      if (Play.L.moon) drawMoon(Play.L.moon.deg, Play.season);
       Guide.drawSky();
       drawBoard(Play, true);
       if (Play.mode !== 'clearing' && Play.mode !== 'done') drawSlider();
       Guide.drawTop();
     } else if (Screens.cur === 'title') {
-      ctx.fillStyle = skyColor(Title.sun); ctx.fillRect(0, 0, W, H);
+      ctx.fillStyle = skyColor(Title.sun, 0); ctx.fillRect(0, 0, W, H);
       drawSunArc(Title.sun, true);
       drawBoard(Title.play, false);
     } else {
@@ -430,32 +489,55 @@
     ctx.restore();
   }
 
+  // 겨울의 달: 하늘에 고정된 두 번째 빛
+  function drawMoon(deg, season) {
+    const { arcX: cx, arcY: cy, arcR: R } = V, s = V.W / 390, r = deg * Math.PI / 180;
+    const mx = cx - R * .78 * Math.cos(r), my = cy - R * .78 * Math.sin(r);
+    ctx.fillStyle = 'rgba(205,215,245,.35)'; ctx.beginPath(); ctx.arc(mx, my, 26 * s, 0, TAU); ctx.fill();
+    ctx.fillStyle = '#F4F6FF'; ctx.beginPath(); ctx.arc(mx, my, 14 * s, 0, TAU); ctx.fill();
+    ctx.fillStyle = skyColor(Play.sunVis, season); ctx.beginPath(); ctx.arc(mx + 6 * s, my - 4 * s, 11 * s, 0, TAU); ctx.fill();
+  }
+
   function poly(pts, fill) { ctx.beginPath(); ctx.moveTo(...pts[0]); for (let i = 1; i < pts.length; i++) ctx.lineTo(...pts[i]); ctx.closePath(); if (fill) { ctx.fillStyle = fill; ctx.fill(); } }
 
   function drawBoard(S, live) {
-    const L = S.L, n = L.n, map = S.map, t = Play.t;
+    const L = S.L, n = L.n, map = S.map, t = Play.t, sunVis = S.sunVis ?? 90;
+    pal = PAL[S.season || 0];
     // 판 두께
-    poly([P(0, n), P(n, n), [P(n, n)[0], P(n, n)[1] + V.depth], [P(0, n)[0], P(0, n)[1] + V.depth]], '#DDB58C');
-    poly([P(n, 0), P(n, n), [P(n, n)[0], P(n, n)[1] + V.depth], [P(n, 0)[0], P(n, 0)[1] + V.depth]], '#C79C72');
+    poly([P(0, n), P(n, n), [P(n, n)[0], P(n, n)[1] + V.depth], [P(0, n)[0], P(0, n)[1] + V.depth]], pal.side[0]);
+    poly([P(n, 0), P(n, n), [P(n, n)[0], P(n, n)[1] + V.depth], [P(n, 0)[0], P(n, 0)[1] + V.depth]], pal.side[1]);
     const showReach = live && S.reach && S.dragging;
     const pulse = .5 + .5 * Math.sin(t * 4);
     for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
       const i = y * n + x, sh = map[i] === 1, odd = (x + y) & 1;
       const pts = [P(x, y), P(x + 1, y), P(x + 1, y + 1), P(x, y + 1)];
-      poly(pts, sh ? (odd ? '#6562A7' : '#6E6BB0') : (odd ? '#F2D8B5' : '#F8E5CA'));
+      const v = map[i], tone = v === 3 ? MOONLIT : v === 4 ? LANTERNLIT : sh ? pal.shade : pal.light;
+      poly(pts, tone[odd]);
       if (!sh && SaveSystem.s.colorblind) hatch(pts);
       if (showReach && sh && S.reach.has(i)) { poly(pts, `rgba(255,255,255,${0.07 + 0.09 * pulse})`); }
     }
     // 목표 칸: 점선 테두리 + 빛무리
     const gx = L.goal % n, gy = (L.goal / n) | 0;
-    ctx.save(); ctx.setLineDash([5, 5]); ctx.strokeStyle = 'rgba(255,255,255,.95)'; ctx.lineWidth = 2;
+    ctx.save(); ctx.setLineDash([5, 5]); ctx.strokeStyle = pal === PAL[3] ? 'rgba(120,110,160,.8)' : 'rgba(255,255,255,.95)'; ctx.lineWidth = 2;
     poly([P(gx + .1, gy + .1), P(gx + .9, gy + .1), P(gx + .9, gy + .9), P(gx + .1, gy + .9)]); ctx.stroke(); ctx.restore();
-    // 힌트: 반딧불 하나가 다음 칸에서 깜빡인다
+    // 등불이 비추는 둥근 범위
+    for (const l of L.lanterns) {
+      const [lx, ly] = P(l.lx, l.ly), g = ctx.createRadialGradient(lx, ly, 0, lx, ly, l.r * V.tw * .72);
+      g.addColorStop(0, 'rgba(255,200,90,.35)'); g.addColorStop(1, 'rgba(255,200,90,0)');
+      ctx.save(); ctx.translate(lx, ly); ctx.scale(1, .5); ctx.translate(-lx, -ly);
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(lx, ly, l.r * V.tw * .72, 0, TAU); ctx.fill(); ctx.restore();
+    }
     if (live) Guide.drawFloor();
 
     // 깊이 정렬해 그릴 것들
     const items = [];
-    for (const o of L.occluders) items.push({ d: o.x + o.y + 1, f: () => drawObj(o) });
+    for (const [type, x, y, h] of S.lvl.objs || []) items.push({ d: x + y + 1, f: () => drawObj({ type, x, y, h: h || C.OCC[type].h }) });
+    for (const v of L.vines) items.push({ d: v.x + v.y + 1, f: () => drawVine(v, C.vineHeight(v, sunVis)) });
+    for (const l of L.lanterns) items.push({ d: l.x + l.y + 1, f: () => drawLantern(l) });
+    const vis = S.vis || (S.vis = { movers: L.movers.map(m => ({ x: m.x, y: m.y })), rotors: L.rotors.map(r => r.rot * 90), bump: L.movers.map(() => 0) });
+    L.movers.forEach((m, i) => { const v = vis.movers[i]; items.push({ d: v.x + v.y + 1, f: () => drawMover(m.type, v.x, v.y, vis.bump[i], vis.bumpDir) }); });
+    L.rotors.forEach((r, j) => items.push({ d: r.x + r.y + 1.05, f: () => drawRotor(r, vis.rotors[j]) }));
+    for (const c of L.clouds) { const [x, y] = C.cloudPos(c, Math.round(sunVis)); items.push({ d: 1e3 + x + y, f: () => drawCloud(x, y) }); }
     for (const [x, y] of S.lvl.deco || []) items.push({ d: x + y + .9, f: () => drawBush(x, y) });
     items.push({ d: gx + gy + .95, f: () => drawSeed(gx, gy, S) });
     if (live) S.lvl.fireflies.forEach(([x, y], i) => { if (!S.collected[i]) items.push({ d: x + y + 1.2, f: () => drawFirefly(x, y, i) }); });
@@ -501,14 +583,87 @@
       const top = h * V.hu, r = V.tw * .34;
       ctx.fillStyle = 'rgba(60,50,90,.12)'; ctx.beginPath(); ctx.ellipse(cx, cy, V.tw * .16, V.tw * .07, 0, 0, TAU); ctx.fill();
       ctx.fillStyle = '#8C6A4F'; const tw = Math.max(4, V.tw * .08); ctx.beginPath(); ctx.roundRect(cx - tw / 2, cy - top + r, tw, top - r, tw / 2); ctx.fill();
-      ctx.fillStyle = '#7DA068'; ctx.beginPath(); ctx.arc(cx, cy - top + r, r, 0, TAU); ctx.fill();
-      ctx.fillStyle = '#95BD80'; ctx.beginPath(); ctx.arc(cx + r * .4, cy - top + r * .62, r * .58, 0, TAU); ctx.fill();
+      ctx.fillStyle = pal.leaf[0]; ctx.beginPath(); ctx.arc(cx, cy - top + r, r, 0, TAU); ctx.fill();
+      ctx.fillStyle = pal.leaf[1]; ctx.beginPath(); ctx.arc(cx + r * .4, cy - top + r * .62, r * .58, 0, TAU); ctx.fill();
+      if (pal === PAL[3]) { ctx.fillStyle = '#FFFFFF'; ctx.beginPath(); ctx.arc(cx, cy - top + r * .9, r * .82, Math.PI * 1.1, Math.PI * 1.9); ctx.fill(); } // 눈 모자
     }
+  }
+  /* 계절 기믹 그리기 */
+  function drawMover(type, gx, gy, bump, bdir) {
+    const wob = bump ? Math.sin(Play.t * 50) * bump * .06 : 0, bx = gx + wob * (bdir ? bdir[0] || 1 : 1), by = gy + wob * (bdir ? bdir[1] : 0);
+    const [cx, cy] = P(bx + .5, by + .5);
+    if (type === 'crate') {
+      prism(bx + .07, by + .07, bx + .93, by + .93, 1.0, '#E9BC84', '#D29A5E', '#B98048');
+      ctx.strokeStyle = 'rgba(110,70,35,.45)'; ctx.lineWidth = Math.max(1.2, V.tw * .02);
+      for (const z of [.33, .66]) { ctx.beginPath(); ctx.moveTo(...P(bx + .07, by + .93, z)); ctx.lineTo(...P(bx + .93, by + .93, z)); ctx.lineTo(...P(bx + .93, by + .07, z)); ctx.stroke(); }
+      ctx.beginPath(); ctx.moveTo(...P(bx + .07, by + .93, 0)); ctx.lineTo(...P(bx + .93, by + .93, 1)); ctx.stroke();
+    } else { // 화분 + 해바라기
+      prism(bx + .2, by + .2, bx + .8, by + .8, .45, '#E9A57A', '#D9875A', '#BF6F46');
+      const top = P(bx + .5, by + .5, 1.55), base = P(bx + .5, by + .5, .45);
+      ctx.strokeStyle = '#5E8E4E'; ctx.lineWidth = Math.max(3, V.tw * .06); ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(...base); ctx.lineTo(...top); ctx.stroke();
+      ctx.fillStyle = '#79B46A';
+      ctx.beginPath(); ctx.ellipse(base[0] - V.tw * .12, base[1] - V.hu * .45, V.tw * .13, V.tw * .06, -.5, 0, TAU); ctx.fill();
+      ctx.beginPath(); ctx.ellipse(base[0] + V.tw * .12, base[1] - V.hu * .7, V.tw * .13, V.tw * .06, .5, 0, TAU); ctx.fill();
+      ctx.fillStyle = '#F5C545';
+      for (let k = 0; k < 10; k++) { const a = k / 10 * TAU; ctx.beginPath(); ctx.arc(top[0] + Math.cos(a) * V.tw * .13, top[1] + Math.sin(a) * V.tw * .13, V.tw * .07, 0, TAU); ctx.fill(); }
+      ctx.fillStyle = '#8A5A34'; ctx.beginPath(); ctx.arc(top[0], top[1], V.tw * .11, 0, TAU); ctx.fill();
+    }
+  }
+  function drawRotor(r, angDeg) {
+    const a = angDeg * Math.PI / 180, ax = Math.cos(a), ay = Math.sin(a), cx = r.x + .5, cy = r.y + .5;
+    ctx.lineCap = 'round';
+    if (r.type === 'fence') {
+      const L = 1.42, pts = k => [cx + ax * L * k, cy + ay * L * k];
+      ctx.strokeStyle = '#A8754D'; ctx.lineWidth = Math.max(3, V.tw * .07);
+      for (const z of [.45, .9]) { ctx.beginPath(); ctx.moveTo(...P(...pts(-1), z)); ctx.lineTo(...P(...pts(1), z)); ctx.stroke(); }
+      ctx.strokeStyle = '#C99366'; ctx.lineWidth = Math.max(4, V.tw * .09);
+      for (const k of [-1, -.5, 0, .5, 1]) { const [px, py] = pts(k * .97); ctx.beginPath(); ctx.moveTo(...P(px, py, 0)); ctx.lineTo(...P(px, py, 1.1)); ctx.stroke(); }
+    } else {
+      prism(cx - .28, cy - .28, cx + .28, cy + .28, 2.0, '#F1E7DA', '#DCCDBA', '#C5B49E');
+      // 지붕
+      poly([P(cx - .32, cy + .32, 2.0), P(cx + .32, cy + .32, 2.0), P(cx, cy, 2.45)], '#C8705A');
+      poly([P(cx + .32, cy - .32, 2.0), P(cx + .32, cy + .32, 2.0), P(cx, cy, 2.45)], '#B05D49');
+      const hub = [cx + ay * .3, cy - ax * .3], zc = 2.07;
+      const blade = (dx, dy, dz) => { ctx.beginPath(); ctx.moveTo(...P(hub[0], hub[1], zc)); ctx.lineTo(...P(hub[0] + dx, hub[1] + dy, zc + dz)); ctx.stroke(); };
+      ctx.strokeStyle = '#7A5A44'; ctx.lineWidth = Math.max(5, V.tw * .12);
+      blade(ax * 1.4, ay * 1.4, 0); blade(-ax * 1.4, -ay * 1.4, 0); blade(0, 0, 1.33); blade(0, 0, -1.37);
+      ctx.strokeStyle = '#FBF5EC'; ctx.lineWidth = Math.max(3, V.tw * .08);
+      blade(ax * 1.35, ay * 1.35, 0); blade(-ax * 1.35, -ay * 1.35, 0); blade(0, 0, 1.28); blade(0, 0, -1.3);
+      ctx.fillStyle = '#7A5A44'; ctx.beginPath(); ctx.arc(...P(hub[0], hub[1], zc), Math.max(3, V.tw * .06), 0, TAU); ctx.fill();
+    }
+  }
+  function drawCloud(x, y) {
+    const [cx, cy] = P(x, y, 1.9), w = V.tw * .5;
+    ctx.save(); ctx.globalAlpha = .93; ctx.fillStyle = '#FFFFFF';
+    for (const [dx, dy, r] of [[-.75, .12, .42], [-.25, -.18, .55], [.35, -.08, .5], [.8, .14, .38], [0, .2, .45]]) { ctx.beginPath(); ctx.arc(cx + dx * w, cy + dy * w, r * w, 0, TAU); ctx.fill(); }
+    ctx.fillStyle = 'rgba(200,205,225,.55)'; ctx.beginPath(); ctx.ellipse(cx, cy + w * .42, w * 1.1, w * .16, 0, 0, TAU); ctx.fill();
+    ctx.restore();
+  }
+  function drawVine(v, h) {
+    const cx = v.x + .5, cy = v.y + .5, [bx, by] = P(cx, cy), [tx, ty] = P(cx, cy, Math.max(h, 2.7));
+    ctx.strokeStyle = '#B48A64'; ctx.lineWidth = Math.max(2, V.tw * .035);
+    for (const o of [-.18, .18]) { ctx.beginPath(); ctx.moveTo(bx + o * V.tw, by); ctx.lineTo(tx + o * V.tw, ty); ctx.stroke(); }
+    for (let z = .4; z < 2.7; z += .55) { const [lx, ly] = P(cx, cy, z); ctx.beginPath(); ctx.moveTo(lx - V.tw * .18, ly); ctx.lineTo(lx + V.tw * .18, ly); ctx.stroke(); }
+    const steps = Math.max(1, Math.round(h / .22));
+    for (let k = 0; k < steps; k++) {
+      const z = (k + .5) / steps * h, [lx, ly] = P(cx, cy, z), side = (k % 2 ? 1 : -1) * V.tw * .12;
+      ctx.fillStyle = k % 3 ? '#7FB06A' : '#97C682';
+      ctx.beginPath(); ctx.ellipse(lx + side, ly, V.tw * .17, V.tw * .11, side > 0 ? .4 : -.4, 0, TAU); ctx.fill();
+    }
+    const [fx, fy] = P(cx, cy, h); ctx.fillStyle = '#B6A0E8'; ctx.beginPath(); ctx.arc(fx, fy - 2, V.tw * .07, 0, TAU); ctx.fill();
+  }
+  function drawLantern(l) {
+    const [bx, by] = P(l.lx, l.ly), [tx, ty] = P(l.lx, l.ly, 1.0), [gx, gy] = P(l.lx, l.ly, C.LANTERN_H);
+    ctx.strokeStyle = '#4A3F5C'; ctx.lineWidth = Math.max(3, V.tw * .06); ctx.beginPath(); ctx.moveTo(bx, by); ctx.lineTo(tx, ty); ctx.stroke();
+    glow(gx, gy, V.tw * (.45 + .03 * Math.sin(Play.t * 6)), 'rgba(255,196,90,.75)');
+    ctx.fillStyle = '#FFE7A3'; ctx.strokeStyle = '#4A3F5C'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.roundRect(gx - V.tw * .09, gy - V.tw * .12, V.tw * .18, V.tw * .2, 3); ctx.fill(); ctx.stroke();
   }
   function drawBush(x, y) {
     const [cx, cy] = P(x + .5, y + .5), r = V.tw * .14;
-    ctx.fillStyle = '#7FAA6C'; ctx.beginPath(); ctx.arc(cx - r * .7, cy - r * .5, r, 0, TAU); ctx.fill();
-    ctx.fillStyle = '#9AC787'; ctx.beginPath(); ctx.arc(cx + r * .5, cy - r * .7, r * 1.05, 0, TAU); ctx.fill();
+    ctx.fillStyle = (pal.bush || ['#7FAA6C'])[0]; ctx.beginPath(); ctx.arc(cx - r * .7, cy - r * .5, r, 0, TAU); ctx.fill();
+    ctx.fillStyle = (pal.bush || [0, '#9AC787'])[1]; ctx.beginPath(); ctx.arc(cx + r * .5, cy - r * .7, r * 1.05, 0, TAU); ctx.fill();
   }
   function drawSeed(x, y, S) {
     const [cx, cy] = P(x + .5, y + .5), s = V.tw, t = Play.t;
@@ -606,15 +761,18 @@
     },
     update() {
       if (!this.visible()) return;
-      const stand = UmbraAgent.stand(), d = Math.round(Play.sun), key = d + ':' + stand + ':' + (Play.naive ? 1 : 0);
+      const stand = UmbraAgent.stand(), d = Math.round(Play.sun), key = d + ':' + stand + ':' + Play.cfg + ':' + (Play.naive ? 1 : 0);
       if (key === this.key) return;
+      // 해를 끄는 동안에는 목표를 유지하고, 손을 뗀 뒤 다시 계산한다 (큰 레벨에서 솔버가 0.1~0.3초)
+      if (Play.dragging && this.step && this.step.type === 'sun') return;
       this.key = key; this.step = null; this.born = Play.t;
       if (Play.naive) { if (d !== Play.naiveDeg) this.step = { type: 'sun', deg: Play.naiveDeg }; return; }
       if (Play.map[stand] !== 1) return;
-      const r = C.solve(Play.L, d, stand);
+      const r = C.solve(Play.L, d, stand, Play.cfg);
       if (!r.solvable || !r.phases.length) return;
       const ph = r.phases[0];
       if (ph.type === 'sun') this.step = { type: 'sun', deg: ph.to.deg };
+      else if (ph.type === 'obj') this.step = { type: ph.acts[0].kind, obj: ph.acts[0].obj, dir: ph.acts[0].dir };
       else { const path = C.findPath(Play.L, Play.map, stand, ph.to.cell); if (path) this.step = { type: 'walk', cell: ph.to.cell, path }; }
     },
     fade() { return clamp((Play.t - (this.born || 0)) / .35, 0, 1); },
@@ -636,8 +794,15 @@
       ctx.beginPath(); ctx.arc(gx, gy, 16 * s, 0, TAU); ctx.stroke();
       ctx.restore();
     },
+    objCenter(st) {
+      const L = Play.L, n = L.n;
+      if (st.type === 'push') { const v = Play.vis.movers[st.obj]; return [v.x + .5, v.y + .5]; }
+      const r = L.rotors[st.obj]; return [r.x + .5, r.y + .5];
+    },
     drawFloor() {
-      const st = this.step; if (!this.visible() || !st || st.type !== 'walk') return;
+      const st = this.step; if (!this.visible() || !st) return;
+      if (st.type === 'push' || st.type === 'rotate') return this.drawObjFloor(st);
+      if (st.type !== 'walk') return;
       const n = Play.L.n, t = Play.t, path = st.path, A = this.fade();
       ctx.save(); ctx.globalAlpha = A; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
       // 칸 사이마다 셰브론, 앞쪽으로 빛이 흘러간다
@@ -657,9 +822,47 @@
       poly([P(x + m, y + m), P(x + 1 - m, y + m), P(x + 1 - m, y + 1 - m), P(x + m, y + 1 - m)]); ctx.stroke();
       ctx.restore();
     },
+    drawObjFloor(st) {
+      const t = Play.t, A = this.fade(), [ox, oy] = this.objCenter(st), p = .5 + .5 * Math.sin(t * 5);
+      ctx.save(); ctx.globalAlpha = A; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+      if (st.type === 'push') {
+        // 상자가 갈 칸으로 흐르는 셰브론 두 개 + 도착 칸 테두리
+        const [dx, dy] = st.dir, [x0, y0] = P(ox, oy), [x1, y1] = P(ox + dx, oy + dy), ang = Math.atan2(y1 - y0, x1 - x0), sz = V.tw * .14;
+        for (let k = 0; k < 2; k++) {
+          const f = .35 + k * .3, hi = ((t * 2 - k * .5) % 1 + 1) % 1 < .5 ? 1 : .5;
+          ctx.strokeStyle = `rgba(255,255,255,${hi})`; ctx.lineWidth = Math.max(3, V.tw * .06);
+          ctx.save(); ctx.translate(lerp(x0, x1, f), lerp(y0, y1, f)); ctx.rotate(ang);
+          ctx.beginPath(); ctx.moveTo(-sz * .6, -sz); ctx.lineTo(sz * .5, 0); ctx.lineTo(-sz * .6, sz); ctx.stroke(); ctx.restore();
+        }
+        const tx = Math.floor(ox) + dx, ty = Math.floor(oy) + dy, m = .12 - .05 * p;
+        ctx.setLineDash([6, 5]); ctx.strokeStyle = `rgba(255,255,255,${.6 + .4 * p})`; ctx.lineWidth = 2.5;
+        poly([P(tx + m, ty + m), P(tx + 1 - m, ty + m), P(tx + 1 - m, ty + 1 - m), P(tx + m, ty + 1 - m)]); ctx.stroke();
+      } else {
+        // 바닥에 도는 화살표 고리
+        const [cx, cy] = P(ox, oy), R = V.tw * .62, a0 = t * 2;
+        ctx.save(); ctx.translate(cx, cy); ctx.scale(1, .5);
+        ctx.strokeStyle = 'rgba(255,255,255,.95)'; ctx.lineWidth = Math.max(3, V.tw * .06);
+        ctx.beginPath(); ctx.arc(0, 0, R, a0, a0 + Math.PI * 1.5); ctx.stroke();
+        const ex = Math.cos(a0 + Math.PI * 1.5) * R, ey = Math.sin(a0 + Math.PI * 1.5) * R, ta = a0 + Math.PI * 1.5 + Math.PI / 2;
+        ctx.fillStyle = 'rgba(255,255,255,.95)'; ctx.beginPath();
+        ctx.moveTo(ex + Math.cos(ta) * R * .28, ey + Math.sin(ta) * R * .28);
+        ctx.lineTo(ex + Math.cos(ta + 2.4) * R * .2, ey + Math.sin(ta + 2.4) * R * .2);
+        ctx.lineTo(ex + Math.cos(ta - 2.4) * R * .2, ey + Math.sin(ta - 2.4) * R * .2); ctx.fill();
+        ctx.restore();
+      }
+      ctx.restore();
+    },
     drawTop() {
       const st = this.step; if (!this.visible() || !st) return;
       const t = Play.t, A = this.fade();
+      if (st.type === 'push') {
+        // 손가락이 상자를 잡고 미는 방향으로 끈다
+        const [ox, oy] = this.objCenter(st), k = (t * .8) % 1, e = ease(Math.min(1, k * 1.4)), s = V.W / 390;
+        const [x, y] = P(ox + st.dir[0] * .8 * e, oy + st.dir[1] * .8 * e, .5);
+        const a = k < .1 ? k / .1 : k > .85 ? (1 - k) / .15 : 1;
+        return drawHand(x, y + 18 * s, k < .15 ? (k / .15) : 0, a * A);
+      }
+      if (st.type === 'rotate') { const [ox, oy] = this.objCenter(st), [px, py] = P(ox, oy, .5); return drawHand(px + 2, py + 20 * V.W / 390, (t * 1.1) % 1, A); }
       if (st.type === 'sun') {
         if (Play.dragging) return;
         // 판 아래에서 손가락이 해를 옮길 방향으로 쓸어 준다 (상대 드래그)
@@ -674,7 +877,7 @@
     },
   };
 
-  /* ───────── InputRouter: 빈 곳 드래그 = 태양, 탭 = 이동 ───────── */
+  /* ───────── InputRouter: 빈 곳 드래그 = 태양, 물체 드래그 = 밀기, 물체 탭 = 회전, 바닥 탭 = 이동 ───────── */
   const InputRouter = {
     down: null,
     init() {
@@ -683,32 +886,47 @@
       cv.addEventListener('pointerup', e => this.onUp(e));
       cv.addEventListener('pointercancel', e => this.onUp(e, true));
     },
+    local(e) { const r = cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; },
     onDown(e) {
       AudioFX.init();
       if (Screens.cur === 'title') { Screens.show('map'); return; }
       if (Screens.cur !== 'play' || this.down) return;
       cv.setPointerCapture(e.pointerId);
-      this.down = { id: e.pointerId, x: e.clientX, y: e.clientY, lx: e.clientX, drag: false };
+      const [x, y] = this.local(e);
+      this.down = { id: e.pointerId, x: e.clientX, y: e.clientY, lx: e.clientX, ax: e.clientX, ay: e.clientY, drag: false, obj: Play.mode === 'play' ? Gimmicks.hit(x, y) : null };
     },
     onMove(e) {
       const d = this.down; if (!d || d.id !== e.pointerId) return;
-      if (!d.drag && Math.hypot(e.clientX - d.x, e.clientY - d.y) > TUNE.tapSlop) { d.drag = true; Play.dragging = true; }
+      if (!d.drag && Math.hypot(e.clientX - d.x, e.clientY - d.y) > TUNE.tapSlop) { d.drag = true; Play.dragging = !(d.obj && d.obj.kind === 'mover'); }
       if (d.drag && Play.mode === 'play') {
-        const dx = e.clientX - d.lx;
-        // 상대 드래그: 손가락 위치와 무관하게 이동량만 쓴다
-        SunController.set(Play.sun + dx * 180 / (V.W * 0.85));
-        Play.sliderOff += dx; Play.hintTimer = Math.min(Play.hintTimer, TUNE.hintAfter);
-        if (Math.abs(e.clientX - d.x) > 40) Play.dragDone = true;
+        if (d.obj && d.obj.kind === 'mover') {
+          // 물체 밀기: 손가락이 반 칸쯤 움직일 때마다 그 방향(격자 축)으로 한 칸
+          const dx = e.clientX - d.ax, dy = e.clientY - d.ay;
+          if (Math.hypot(dx, dy) > V.tw * 0.42) {
+            const u = dx / (V.tw / 2), v = dy / (V.th / 2), gx = (u + v) / 2, gy = (v - u) / 2;
+            const dir = Math.abs(gx) > Math.abs(gy) ? [Math.sign(gx), 0] : [0, Math.sign(gy)];
+            Gimmicks.push(d.obj.i, dir);
+            d.ax = e.clientX; d.ay = e.clientY;
+          }
+        } else {
+          const dx = e.clientX - d.lx;
+          // 상대 드래그: 손가락 위치와 무관하게 이동량만 쓴다
+          SunController.set(Play.sun + dx * 180 / (V.W * 0.85));
+          Play.sliderOff += dx;
+        }
       }
       d.lx = e.clientX;
     },
     onUp(e, cancel) {
       const d = this.down; if (!d || d.id !== e.pointerId) return;
       this.down = null; Play.dragging = false;
-      if (!d.drag && !cancel && Play.mode === 'play') this.tap(e);
+      if (d.drag || cancel || Play.mode !== 'play') return;
+      if (d.obj && d.obj.kind === 'rotor') Gimmicks.rotate(d.obj.i);
+      else if (d.obj && d.obj.kind === 'mover') { Play.vis.bump[d.obj.i] = .6; Play.vis.bumpDir = [0, 0]; } // 상자는 끌어서 민다
+      else this.tap(e);
     },
     tap(e) {
-      const r = cv.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+      const [x, y] = this.local(e);
       const u = (x - V.ox) / (V.tw / 2), v = (y - V.oy) / (V.th / 2);
       const gx = Math.floor((u + v) / 2), gy = Math.floor((v - u) / 2), n = Play.L.n;
       if (gx < 0 || gy < 0 || gx >= n || gy >= n) return;
@@ -730,13 +948,13 @@
     enter() {
       const lv = LEVELS[0], L = C.prepare(lv);
       layoutBoard(L.n);
-      this.play = { L, lvl: lv, map: L.maps[4], umb: { x: lv.start[0], y: lv.start[1], cell: L.start, alpha: 1, expose: 0, face: 1 }, mode: 'title', particles: [], collected: [] };
+      this.play = { L, lvl: lv, cfg: L.cfg0, season: 0, map: L.mapAt(L.cfg0, 4), umb: { x: lv.start[0], y: lv.start[1], cell: L.start, alpha: 1, expose: 0, face: 1 }, mode: 'title', particles: [], collected: [] };
       this.t = 0;
     },
     update(dt) {
       this.t += dt;
       this.sun = 4 + 66 * ease(Math.min(1, this.t / 7));
-      this.play.map = this.play.L.maps[Math.round(this.sun)];
+      this.play.map = this.play.L.mapAt(0, Math.round(this.sun)); this.play.sunVis = this.sun;
     },
   };
 
@@ -745,6 +963,14 @@
   const NODES = [[220, 1120], [300, 1180], [400, 1200], [500, 1170], [560, 1100], [540, 1020], [450, 980], [350, 990], [260, 940], [240, 860], [310, 800], [410, 790], [500, 820], [570, 770], [540, 690]];
   const SEASONS = [{ c1: '#CFDFB0', c2: '#DDE7C6', dot: '#8DBF6A' }, { c1: '#F6D896', c2: '#FAE6B8', dot: '#F2CC79' }, { c1: '#EDBE95', c2: '#F4D4B6', dot: '#E3A27E' }, { c1: '#C9D3DE', c2: '#DCE3EA', dot: '#B5C3D2' }];
   let mapPage = 0;
+  const SEASON_DECO = ['#9DC47F', '#F2C25E', '#E3955A', '#FFFFFF'];
+  // 계절 기믹 표식 (글 대신 그림): 봄 구름, 여름 상자, 가을 풍차, 겨울 달
+  const SEASON_ICON = [
+    '<circle cx="-22" cy="6" r="20" fill="#fff"/><circle cx="4" cy="-6" r="26" fill="#fff"/><circle cx="30" cy="8" r="18" fill="#fff"/><rect x="-40" y="6" width="86" height="18" rx="9" fill="#fff"/>',
+    '<path d="M-26-14l26-13 26 13v30l-26 13-26-13z" fill="#D29A5E"/><path d="M-26-14l26 13 26-13-26-13z" fill="#E9BC84"/><path d="M0-1v30" stroke="#B98048" stroke-width="3"/>',
+    '<rect x="-10" y="-6" width="20" height="40" fill="#F1E7DA"/><path d="M-12-6h24l-12-14z" fill="#C8705A"/><g stroke="#7A5A44" stroke-width="6" stroke-linecap="round"><path d="M0-12v-30M0-12v30M0-12h-30M0-12h30"/></g>',
+    '<circle r="26" fill="#F4F6FF"/><circle cx="12" cy="-8" r="21" fill="#F5ECDE"/>',
+  ];
   function flowerSVG(x, y, col, r = 20) {
     let p = '';
     for (let k = 0; k < 5; k++) { const a = k / 5 * TAU - Math.PI / 2; p += `<circle cx="${x + Math.cos(a) * r * .55}" cy="${y + Math.sin(a) * r * .55}" r="${r * .48}" fill="${col}"/>`; }
@@ -764,23 +990,26 @@
       SEASONS.forEach((se, k) => {
         const ox = k * 780;
         s += `<ellipse cx="${ox + 400}" cy="1280" rx="340" ry="72" fill="#C9A57E"/><path d="${islandPath(ox)}" fill="${se.c1}"/><path d="${innerPath(ox)}" fill="${se.c2}"/>`;
-        if (k === 0) {
-          s += `<circle cx="176" cy="760" r="32" fill="#9DC47F"/><circle cx="636" cy="940" r="26" fill="#9DC47F"/><circle cx="192" cy="1200" r="22" fill="#9DC47F"/>`;
-          s += `<polyline points="${NODES.map(p => p.join(' ')).join(' ')}" fill="none" stroke="#F6E7D8" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>`;
-          NODES.forEach(([x, y], i) => {
-            const built = i < LEVELS.length, done = built && SaveSystem.cleared(i), open = built && SaveSystem.unlocked(i);
-            const lab = built ? `스테이지 ${LEVELS[i].id}` : '준비 중';
-            s += `<g class="node" data-i="${i}" role="button" tabindex="${open ? 0 : -1}" aria-label="${lab}${done ? ', 완료' : open ? '' : ', 잠김'}">`;
-            if (done) s += `<circle class="base" cx="${x}" cy="${y}" r="26" fill="${SEASONS[0].c2}" opacity=".01"/>` + flowerSVG(x, y, FLOWERS[i % FLOWERS.length]);
-            else if (i === cur) s += `<circle cx="${x}" cy="${y}" r="40" fill="#F8D88E" opacity=".55"/><circle class="base" cx="${x}" cy="${y}" r="24" fill="#FDF4E6" stroke="#F0A02C" stroke-width="5"/><path d="M${x - 6} ${y - 10}l15 10-15 10z" fill="#F0A02C"/>`;
-            else if (open) s += `<circle class="base" cx="${x}" cy="${y}" r="18" fill="#FDF4E6" stroke="#F0A02C" stroke-width="3.5"/>`;
-            else s += `<circle class="base" cx="${x}" cy="${y}" r="18" fill="#EEF1DF" stroke="#AFC29A" stroke-width="3" ${built ? '' : 'stroke-dasharray="5 5" opacity=".7"'}/>`;
-            s += '</g>';
-          });
-        } else {
+        const idx = LEVELS.map((l, i) => i).filter(i => (LEVELS[i].season || 0) === k);
+        const deco = SEASON_DECO[k];
+        s += `<circle cx="${ox + 176}" cy="760" r="32" fill="${deco}"/><circle cx="${ox + 636}" cy="940" r="26" fill="${deco}"/><circle cx="${ox + 192}" cy="1200" r="22" fill="${deco}"/>`;
+        s += `<g transform="translate(${ox + 400} 520)" opacity=".9">${SEASON_ICON[k]}</g>`; // 이 계절의 새 기믹
+        if (!idx.length || !SaveSystem.unlocked(idx[0])) {
           // 아직 잠긴 계절: 자물쇠
           s += `<g transform="translate(${ox + 400} 940)" opacity=".55"><rect x="-34" y="-8" width="68" height="56" rx="12" fill="#2A2350"/><path d="M-20-8v-14a20 20 0 0 1 40 0v14" fill="none" stroke="#2A2350" stroke-width="9"/></g>`;
+          return;
         }
+        s += `<polyline points="${NODES.map(([x, y]) => (x + ox) + ' ' + y).join(' ')}" fill="none" stroke="#F6E7D8" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>`;
+        NODES.forEach(([x0, y], slot) => {
+          const x = x0 + ox, i = idx[slot], built = i !== undefined, done = built && SaveSystem.cleared(i), open = built && SaveSystem.unlocked(i);
+          const lab = built ? `스테이지 ${LEVELS[i].id}` : '준비 중';
+          s += `<g class="node" data-i="${built ? i : -1}" role="button" tabindex="${open ? 0 : -1}" aria-label="${lab}${done ? ', 완료' : open ? '' : ', 잠김'}">`;
+          if (done) s += `<circle class="base" cx="${x}" cy="${y}" r="26" fill="${se.c2}" opacity=".01"/>` + flowerSVG(x, y, FLOWERS[i % FLOWERS.length]);
+          else if (i === cur) s += `<circle cx="${x}" cy="${y}" r="40" fill="#F8D88E" opacity=".55"/><circle class="base" cx="${x}" cy="${y}" r="24" fill="#FDF4E6" stroke="#F0A02C" stroke-width="5"/><path d="M${x - 6} ${y - 10}l15 10-15 10z" fill="#F0A02C"/>`;
+          else if (open) s += `<circle class="base" cx="${x}" cy="${y}" r="18" fill="#FDF4E6" stroke="#F0A02C" stroke-width="3.5"/>`;
+          else s += `<circle class="base" cx="${x}" cy="${y}" r="18" fill="#F4F3EA" stroke="${se.dot}" stroke-width="3" ${built ? '' : 'stroke-dasharray="5 5" opacity=".6"'}/>`;
+          s += '</g>';
+        });
       });
       s += `</g>`;
       if (mapPage < 3) s += `<ellipse cx="${800}" cy="940" rx="60" ry="240" fill="${SEASONS[mapPage + 1].c1}" opacity=".9"/>`;
@@ -790,7 +1019,7 @@
       $('#map').innerHTML = s;
       $('#map').querySelectorAll('[data-i]').forEach(g => g.addEventListener('click', () => {
         const i = +g.dataset.i;
-        if (i < LEVELS.length && SaveSystem.unlocked(i)) Flow.start(i); else { toast('🔒'); AudioFX.no(); }
+        if (i >= 0 && i < LEVELS.length && SaveSystem.unlocked(i)) Flow.start(i); else { toast('🔒'); AudioFX.no(); }
       }));
       $('#map').querySelectorAll('[data-p]').forEach(g => g.addEventListener('click', () => { mapPage = +g.dataset.p; this.render(); }));
       $('#mapGear').addEventListener('click', () => Screens.settings('map'));
@@ -847,12 +1076,12 @@
       s += `<g class="node" id="gBack" role="button" aria-label="지도로" tabindex="0" transform="translate(76 128)"><circle r="44" fill="#FDF4E6"/><path d="M8-14L-8 0 8 14" stroke="#2A2350" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round"/></g>`;
       s += `<g transform="translate(640 128)"><circle r="16" fill="#F8E3A8"/><circle r="9" fill="#F5C545"/></g><text x="668" y="140" font-size="34" font-weight="700" fill="#2A2350" font-family="system-ui,sans-serif">${SaveSystem.total()}</text>`;
       s += `<circle cx="390" cy="380" r="80" fill="#FBE3C6"/><circle cx="390" cy="380" r="44" fill="#FFB347"/>`;
-      s += `<ellipse cx="390" cy="1060" rx="340" ry="150" fill="#C9A57E"/><ellipse cx="390" cy="1036" rx="330" ry="140" fill="#DDE7C6"/>`;
-      const pos = [[150, 970], [270, 950], [390, 940], [510, 950], [630, 970], [210, 1100], [330, 1120], [450, 1120], [570, 1100], [390, 1220]];
+      s += `<ellipse cx="390" cy="1080" rx="370" ry="230" fill="#C9A57E"/><ellipse cx="390" cy="1056" rx="360" ry="220" fill="#DDE7C6"/>`;
+      const pos = LEVELS.map((_, i) => { const row = Math.floor(i / 7), col = i % 7; return [120 + col * 90 + (row % 2) * 45, 920 + row * 92]; });
       LEVELS.forEach((lv, i) => {
-        const [x, y] = pos[i % pos.length], done = SaveSystem.cleared(i);
+        const [x, y] = pos[i], done = SaveSystem.cleared(i);
         s += `<path d="M${x - 26} ${y - 30}h52l-8 44h-36z" fill="#D58C5E"/><rect x="${x - 30}" y="${y - 38}" width="60" height="12" rx="4" fill="#E3A274"/>`;
-        if (done) s += `<path d="M${x} ${y - 38}V${y - 110}" stroke="#6E9A5B" stroke-width="6"/><ellipse cx="${x + 14}" cy="${y - 70}" rx="14" ry="7" fill="#9FD07D"/>` + flowerSVG(x, y - 118, FLOWERS[i % FLOWERS.length], 30);
+        if (done) s += `<path d="M${x} ${y - 38}V${y - 92}" stroke="#6E9A5B" stroke-width="6"/><ellipse cx="${x + 13}" cy="${y - 62}" rx="13" ry="6" fill="#9FD07D"/>` + flowerSVG(x, y - 98, FLOWERS[i % FLOWERS.length], 24);
         else s += `<ellipse cx="${x}" cy="${y - 38}" rx="10" ry="6" fill="#8A6142"/>`;
       });
       // 모은 반딧불이 정원 위를 떠다닌다
@@ -905,7 +1134,7 @@
       document.querySelectorAll('.screen').forEach(s => s.classList.remove('on'));
       this.cur = name;
       if (name === 'title') { Title.enter(); $('#title').classList.add('on'); }
-      if (name === 'map') { MapScreen.render(); $('#map').classList.add('on'); }
+      if (name === 'map') { mapPage = LEVELS[SaveSystem.current()].season || 0; MapScreen.render(); $('#map').classList.add('on'); }
       if (name === 'play') { $('#hud').classList.add('on'); layoutBoard(Play.L.n); }
       if (name === 'paused') { $('#hud').classList.add('on'); $('#pause').classList.add('on'); }
       if (name === 'clear') { ClearScreen.render(); $('#clear').classList.add('on'); }
@@ -968,5 +1197,5 @@
   if (hashIdx >= 0) { SaveSystem.data.unlockAll = true; Flow.start(hashIdx); } else Screens.show('title');
   requestAnimationFrame(frame);
 
-  window.Umbra = { Play, Flow, SaveSystem, SunController, UmbraAgent, Screens }; window.UmbraGuide = Guide; // 디버그용
+  window.Umbra = { Play, Flow, SaveSystem, SunController, UmbraAgent, Screens }; window.UmbraGuide = Guide; window.Umbra.Gimmicks = Gimmicks; window.__P = P; window.__V = V; // 디버그용
 })();
