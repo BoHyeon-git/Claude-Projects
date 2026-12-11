@@ -238,8 +238,12 @@
       const inBox = (gx, gy, h, w) => { const [bx, by] = P(gx, gy); return Math.abs(x - bx) < V.tw * w && y < by + V.th * .55 && y > by - h * V.hu - V.tw * .2; };
       L.movers.forEach((m, i) => { const c = arr[i], gx = c % n + .5, gy = ((c / n) | 0) + .5;
         if (c === cellAt || inBox(gx, gy, C.MOVER[m.type].h, .42)) hits.push({ kind: 'mover', i, d: gx + gy }); });
+      // 울타리·풍차는 속이 비어 있어 뒤의 땅이 보인다: 서 있는 칸 + 실제로 그려진 기둥·가로대·날개 근처만 물체로 친다
+      const tol = Math.max(10, V.tw * .12);
+      const nearSeg = ([ax, ay], [bx, by]) => { const dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy || 1, t = clamp(((x - ax) * dx + (y - ay) * dy) / l2, 0, 1); return Math.hypot(x - ax - dx * t, y - ay - dy * t) < tol; };
       L.rotors.forEach((r, j) => { const cells = C.rotorCells(L, r, arr[L.movers.length + j]);
-        if (cells.includes(cellAt) || inBox(r.x + .5, r.y + .5, r.type === 'fence' ? 1.1 : 3.4, r.type === 'fence' ? .5 : .55)) hits.push({ kind: 'rotor', i: j, d: r.x + r.y + 1 }); });
+        if (cells.includes(cellAt)) hits.push({ kind: 'rotor', i: j, d: r.x + r.y + 1, via: 'cell' });
+        else if (rotorSegments(r, Play.vis.rotors[j]).some(([a, b]) => nearSeg(a, b))) hits.push({ kind: 'rotor', i: j, d: r.x + r.y + 1, via: 'shape' }); });
       hits.sort((a, b) => b.d - a.d);
       return hits[0] || null;
     },
@@ -610,6 +614,20 @@
       ctx.fillStyle = '#8A5A34'; ctx.beginPath(); ctx.arc(top[0], top[1], V.tw * .11, 0, TAU); ctx.fill();
     }
   }
+  // 회전체의 화면상 뼈대(선분 목록) — 터치 판정용. drawRotor와 같은 치수
+  function rotorSegments(r, angDeg) {
+    const a = angDeg * Math.PI / 180, ax = Math.cos(a), ay = Math.sin(a), cx = r.x + .5, cy = r.y + .5, seg = [];
+    if (r.type === 'fence') {
+      const L = 1.42;
+      for (const z of [.45, .9]) seg.push([P(cx - ax * L, cy - ay * L, z), P(cx + ax * L, cy + ay * L, z)]);
+      for (const k of [-1, -.5, 0, .5, 1]) { const px = cx + ax * L * k * .97, py = cy + ay * L * k * .97; seg.push([P(px, py, 0), P(px, py, 1.1)]); }
+    } else {
+      seg.push([P(cx, cy, 0), P(cx, cy, 2.45)], [P(cx - .2, cy + .2, 1), P(cx + .2, cy - .2, 1)]);
+      const hx = cx + ay * .3, hy = cy - ax * .3, zc = 2.07;
+      seg.push([P(hx - ax * 1.4, hy - ay * 1.4, zc), P(hx + ax * 1.4, hy + ay * 1.4, zc)], [P(hx, hy, zc - 1.37), P(hx, hy, zc + 1.33)]);
+    }
+    return seg;
+  }
   function drawRotor(r, angDeg) {
     const a = angDeg * Math.PI / 180, ax = Math.cos(a), ay = Math.sin(a), cx = r.x + .5, cy = r.y + .5;
     ctx.lineCap = 'round';
@@ -921,18 +939,20 @@
       const d = this.down; if (!d || d.id !== e.pointerId) return;
       this.down = null; Play.dragging = false;
       if (d.drag || cancel || Play.mode !== 'play') return;
-      if (d.obj && d.obj.kind === 'rotor') Gimmicks.rotate(d.obj.i);
+      // 울타리 그림이 뒤쪽 땅을 가릴 때: 그 땅으로 걸어갈 수 있으면 걷기가 우선 (울타리 자기 칸을 누르면 언제나 회전)
+      if (d.obj && d.obj.kind === 'rotor') { if (!(d.obj.via === 'shape' && this.tap(e, true))) Gimmicks.rotate(d.obj.i); }
       else if (d.obj && d.obj.kind === 'mover') { Play.vis.bump[d.obj.i] = .6; Play.vis.bumpDir = [0, 0]; } // 상자는 끌어서 민다
       else this.tap(e);
     },
-    tap(e) {
+    tap(e, quiet) {
       const [x, y] = this.local(e);
       const u = (x - V.ox) / (V.tw / 2), v = (y - V.oy) / (V.th / 2);
       const gx = Math.floor((u + v) / 2), gy = Math.floor((v - u) / 2), n = Play.L.n;
-      if (gx < 0 || gy < 0 || gx >= n || gy >= n) return;
+      if (gx < 0 || gy < 0 || gx >= n || gy >= n) return false;
       const c = gy * n + gx;
-      if (UmbraAgent.walkTo(c)) { Play.tapDone = true; }
-      else if (c !== UmbraAgent.stand()) { AudioFX.no(); haptic(15); Fx.burst(gx + .5, gy + .5, '#E9B98C', 5); }
+      if (UmbraAgent.walkTo(c)) { Play.tapDone = true; return true; }
+      if (quiet) return false;
+      if (c !== UmbraAgent.stand()) { AudioFX.no(); haptic(15); Fx.burst(gx + .5, gy + .5, '#E9B98C', 5); }
     },
   };
 
