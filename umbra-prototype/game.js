@@ -121,6 +121,13 @@
   const SunController = {
     set(deg) {
       const [lo, hi] = Play.L.range;
+      // 튜토리얼: 가이드가 가리키는 구간(지금 해 ↔ 점선 원) 밖으로는 끌리지 않는다. 점선 원에 닿으면 딱 멈춤
+      const st = Guide.step, lim = Play.tutGuide && !Play.naive && st && st.type === 'sun' && st.lim;
+      if (lim && Guide.visible()) {
+        deg = clamp(deg, lim[0], lim[1]);
+        if (st.deg >= lim[0] && st.deg <= lim[1] && Math.abs(deg - st.deg) < 1.5) deg = st.deg; // 가까이 오면 자석처럼 붙는다
+        if (deg === st.deg && Play.sun !== st.deg) { AudioFX.connect(); haptic([10, 30, 10]); Play.sunLockT = Play.t; }
+      }
       Play.sun = clamp(deg, lo, hi);
       ShadowGrid.update();
     },
@@ -789,9 +796,15 @@
       const r = C.solve(Play.L, d, stand, Play.cfg);
       if (!r.solvable || !r.phases.length) return;
       const ph = r.phases[0];
-      if (ph.type === 'sun') this.step = { type: 'sun', deg: ph.to.deg };
+      if (ph.type === 'sun') this.step = { type: 'sun', deg: ph.to.deg, lim: this.safeLim(d, ph.to.deg, stand) };
       else if (ph.type === 'obj') this.step = { type: ph.acts[0].kind, obj: ph.acts[0].obj, dir: ph.acts[0].dir };
       else { const path = C.findPath(Play.L, Play.map, stand, ph.to.cell); if (path) this.step = { type: 'walk', cell: ph.to.cell, path }; }
+    },
+    // 지금 각도에서 목표까지, 엄브 칸이 계속 그늘인 데까지만 허용 구간으로 잡는다
+    safeLim(from, to, stand) {
+      const sg = Math.sign(to - from) || 1; let k = from;
+      while (k !== to && Play.L.mapAt(Play.cfg, k + sg)[stand] === 1) k += sg;
+      return [Math.min(from, k), Math.max(from, k)];
     },
     fade() { return clamp((Play.t - (this.born || 0)) / .35, 0, 1); },
     drawSky() {
@@ -810,6 +823,10 @@
       ctx.fillStyle = 'rgba(255,179,71,.28)'; ctx.beginPath(); ctx.arc(gx, gy, 16 * s, 0, TAU); ctx.fill();
       ctx.setLineDash([4 * s, 4 * s]); ctx.strokeStyle = 'rgba(240,150,40,.95)'; ctx.lineWidth = 2.2 * s;
       ctx.beginPath(); ctx.arc(gx, gy, 16 * s, 0, TAU); ctx.stroke();
+      // 점선 원에 딱 맞았을 때: 번쩍 퍼지는 고리
+      const lk = (Play.t - (Play.sunLockT ?? -9)) / .5;
+      if (lk >= 0 && lk < 1) { ctx.setLineDash([]); ctx.strokeStyle = `rgba(255,230,160,${1 - lk})`; ctx.lineWidth = 4 * s * (1 - lk);
+        ctx.beginPath(); ctx.arc(gx, gy, (16 + 30 * lk) * s, 0, TAU); ctx.stroke(); }
       ctx.restore();
     },
     objCenter(st) {
